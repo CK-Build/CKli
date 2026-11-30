@@ -43,6 +43,8 @@ public sealed partial class VSSolutionSamplePlugin : PrimaryRepoPlugin<VSSolutio
         var candidates = Directory.EnumerateFiles( repo.WorkingFolder, "*.sln*" )
                                   .Where( sln => sln.EndsWith( ".sln", StringComparison.OrdinalIgnoreCase )
                                                  || sln.EndsWith( ".slnx", StringComparison.OrdinalIgnoreCase ) )
+                                  // The order of a file system is not the same everywhere: the issue displays them.
+                                  .Order( StringComparer.Ordinal )
                                   .ToList();
         monitor.Warn( $"Unable to read solution from '{repo.DisplayPath}'." );
         return new VSSolutionInfo( repo, candidates );
