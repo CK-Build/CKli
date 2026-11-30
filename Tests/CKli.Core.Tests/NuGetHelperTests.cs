@@ -21,7 +21,7 @@ public class NuGetHelperTests
             var nupkgFilePath = TestEnv.EnsurePluginPackage( "CKli.CommandSample.Plugin" );
             NuGetHelper.PushToLocalFeed( TestHelper.Monitor, nupkgFilePath, tempFolder );
 
-            var packageIdFolder = Path.Combine( tempFolder, "CKli.CommandSample.Plugin" );
+            var packageIdFolder = Path.Combine( tempFolder, "ckli.commandsample.plugin" );
             Directory.Exists( packageIdFolder ).ShouldBeTrue();
             var versionedFolder = Path.Combine( packageIdFolder, TestEnv.CKliPluginsCoreVersion.ToString() );
             Directory.Exists( versionedFolder ).ShouldBeTrue();
