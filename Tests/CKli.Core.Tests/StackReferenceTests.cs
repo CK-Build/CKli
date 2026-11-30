@@ -223,6 +223,8 @@ public class StackReferenceTests
         // Note that on Windows, Uri.Equals is case insensitive for a "file:" url (not for a "https:" one): these
         // file system remotes cannot show the CloneState comparers' difference there, but they do on Linux.
         oneLowerCase.AbsoluteUri.ShouldNotBe( one.StackUri.AbsoluteUri );
+        // On a case sensitive file system the lower case url reaches nothing: a link gives the Stack its second name.
+        if( !Directory.Exists( oneLowerCase.LocalPath ) ) Directory.CreateSymbolicLink( oneLowerCase.LocalPath, one.StackUri.LocalPath );
 
         // CKt -> one-stack, WithIssues; WithIssues -> One-Stack.
         ArrangeStack( context, ckt.StackUri, "CKt",
