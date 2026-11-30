@@ -156,7 +156,8 @@ public class LayoutTests
         // cd CKt
         context = context.ChangeDirectory( "CKt" );
 
-        string tempPath = FileUtil.CreateUniqueTimedFolder( Path.GetTempPath(), "xif-layout", DateTime.UtcNow );
+        // Next to the Stack, not in the system temp folder: a folder cannot be moved across file systems.
+        string tempPath = FileUtil.CreateUniqueTimedFolder( context.CurrentDirectory.RemoveLastPart(), "xif-layout", DateTime.UtcNow );
         try
         {
             var hostingProvider = GitHosting.FileSystemProviderTests.GetFileHostingProvider();
