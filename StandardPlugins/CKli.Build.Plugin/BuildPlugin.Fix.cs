@@ -98,6 +98,13 @@ public sealed partial class BuildPlugin
         {
             return false;
         }
+        // <Build ReleaseOnWindows="true" />: before the first target, a target may be committed before it is built.
+        bool allowed = true;
+        foreach( var target in workflow.Targets )
+        {
+            allowed &= _repoBuilder.CheckReleaseOS( monitor, target.Repo, target.TargetVersion );
+        }
+        if( !allowed ) return false;
         var bResults = ImmutableArray.CreateBuilder<BuildResult>( workflow.Targets.Length );
         var packageMapping = new FixPackageMapper();
         foreach( var target in workflow.Targets )

@@ -774,6 +774,19 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
         if( roadmap != null  )
         {
             context.Screen.Display( roadmap.ToRenderable );
+            // <Build ReleaseOnWindows="true" />: a regular build integrates the "dev/" branches and commits
+            // before the core build, so the refusal comes here (a "--dry-run" reports it). The versions are the
+            // ones this roadmap builds and, when it publishes, the already built ones that it sends: the core
+            // build is never called for these.
+            bool allowed = true;
+            foreach( var s in roadmap.OrderedSolutions )
+            {
+                if( s.MustBuild || (mustPublish && s.PublishableStatus > PublishableStatus.AlreadyPublished) )
+                {
+                    allowed &= _repoBuilder.CheckReleaseOS( monitor, s.Repo, s.TargetVersion );
+                }
+            }
+            if( !allowed ) return null;
         }
         return roadmap;
 
@@ -820,6 +833,10 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
         // the parsed prefix: the version is unchanged.
         Throw.DebugAssert( "When calling this, the targetVersion must specify its final prefix.",
                            targetVersion.ParsedPrefix != null || targetVersion.IsBuildingOrLocal() );
+
+        // <Build ReleaseOnWindows="true" />: every package passes here. This is the first statement: the
+        // shortcut below returns packages that are already built.
+        if( !_repoBuilder.CheckReleaseOS( monitor, versionInfo.Repo, targetVersion ) ) return null;
 
         // Obtain the RepoBuilder for the Repo.
         var repoBuilder = _repoBuilder.Get( monitor, versionInfo.Repo );

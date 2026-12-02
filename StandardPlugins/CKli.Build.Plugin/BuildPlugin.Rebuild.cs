@@ -47,6 +47,9 @@ public sealed partial class BuildPlugin
                 foreach( var tag in versionTagInfo.LastStables.Reverse() )
                 {
                     if( !tag.IsRegularVersion ) continue;
+                    // <Build ReleaseOnWindows="true" />: refused here, a core build that returns null below
+                    // tags the release "+invalid".
+                    if( !_repoBuilder.CheckReleaseOS( monitor, repo, tag.Version ) ) return false;
                     if( await CoreBuildAsync( monitor,
                                               context,
                                               versionTagInfo,

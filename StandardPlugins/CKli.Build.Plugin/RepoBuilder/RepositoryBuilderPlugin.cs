@@ -21,6 +21,8 @@ public sealed class RepositoryBuilderPlugin : PrimaryRepoPlugin<RepoBuilder>
     readonly ArtifactHandlerPlugin _artifactHandler;
     readonly PerfectEventSender<CoreBuildEventArgs> _onCoreBuild;
     readonly ImmutableArray<string> _deleteBeforeBuild;
+    // The raw attribute value, null when absent.
+    readonly string? _releaseOnWindows;
 
     // This cache is common to all Repo in all World: this caches the Content Sha of
     // successfully passed tests. All RepoBuilder use it.
@@ -51,6 +53,9 @@ public sealed class RepositoryBuilderPlugin : PrimaryRepoPlugin<RepoBuilder>
         // this one must produce again instead of reusing. CKli knows nothing about a World's code
         // generators, so this is empty by default.
         _deleteBeforeBuild = SplitDeleteBeforeBuild( (string?)primaryContext.Configuration.XElement.Attribute( XNames.DeleteBeforeBuild ) );
+        // <Build ReleaseOnWindows="true" />: the raw text is kept. A (bool?) cast throws on a value edited by
+        // hand, and a constructor that throws degrades the World to "working without plugins".
+        _releaseOnWindows = (string?)primaryContext.Configuration.XElement.Attribute( XNames.ReleaseOnWindows );
     }
 
     // The "TestRun.Sha" cache records the commit contents whose tests have successfully run: it moves to the new
@@ -82,6 +87,27 @@ public sealed class RepositoryBuilderPlugin : PrimaryRepoPlugin<RepoBuilder>
                                    .Box( marginLeft: 1 ) );
         }
         e.AddMessage( PrimaryPluginContext, message );
+
+        if( _releaseOnWindows == "true" )
+        {
+            message = s.Text( nameof( XNames.ReleaseOnWindows ), foreColor: ConsoleColor.Green )
+                       .AddRight( s.Text( """is true: the Release versions are built on Windows only (stable, "romeo" to "zulu" and exploratory ones). CI versions and "alpha" to "quebec" prereleases are built anywhere.""" )
+                                   .Box( marginLeft: 1 ) );
+        }
+        else if( _releaseOnWindows is not (null or "false") )
+        {
+            // See CheckReleaseOS.
+            message = s.Text( nameof( XNames.ReleaseOnWindows ), foreColor: ConsoleColor.Red )
+                       .AddRight( s.Text( $"""is '{_releaseOnWindows}': this is invalid ('true' or 'false' is expected): no version can be built.""" )
+                                   .Box( marginLeft: 1 ) );
+        }
+        else
+        {
+            message = s.Text( nameof( XNames.ReleaseOnWindows ), foreColor: ConsoleColor.DarkGray )
+                       .AddRight( s.Text( """is false (the default): every version is built on any operating system. Set it to true when the World has projects that target Windows: outside Windows they only compile with "EnableWindowsTargeting", and their Release packages must come from a Windows build.""" )
+                                   .Box( marginLeft: 1 ) );
+        }
+        e.AddMessage( PrimaryPluginContext, message );
     }
 
     /// <inheritdoc />
@@ -96,6 +122,10 @@ public sealed class RepositoryBuilderPlugin : PrimaryRepoPlugin<RepoBuilder>
             // Refuse an invalid entry rather than persisting a configuration that fails every subsequent build.
             result = CheckEntries( monitor, SplitDeleteBeforeBuild( attributeValue ) )
                      && PrimaryPluginContext.Configuration.SetAttribute( monitor, XNames.DeleteBeforeBuild, attributeValue );
+        }
+        else if( attributeName.Equals( XNames.ReleaseOnWindows.LocalName, StringComparison.OrdinalIgnoreCase ) )
+        {
+            result = PrimaryPluginContext.Configuration.SetBooleanAttribute( monitor, XNames.ReleaseOnWindows, attributeValue );
         }
         return Task.FromResult( result );
     }
@@ -168,6 +198,42 @@ public sealed class RepositoryBuilderPlugin : PrimaryRepoPlugin<RepoBuilder>
             monitor.Error( $"Unable to delete the content configured by '{XNames.DeleteBeforeBuild}': failing the build." );
         }
         return success;
+    }
+
+    /// <summary>
+    /// Checks that a version can be produced on this machine: &lt;Build ReleaseOnWindows="true" /&gt; refuses the
+    /// versions that are built in Release (see <see cref="CommitBuildInfo.IsReleaseConfiguration(SVersion)"/>)
+    /// outside Windows.
+    /// <para>
+    /// A project that targets Windows compiles elsewhere (with "EnableWindowsTargeting"), but nothing guarantees
+    /// the package that such a build produces: the versions that count are built on Windows.
+    /// </para>
+    /// <para>
+    /// This reads a readonly field only: the parallel builds call it concurrently.
+    /// </para>
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="repo">The repository of the version.</param>
+    /// <param name="version">The version to produce.</param>
+    /// <returns>True when the version can be produced here, false (an error is logged) otherwise.</returns>
+    internal bool CheckReleaseOS( IActivityMonitor monitor, Repo repo, SVersion version )
+    {
+        if( _releaseOnWindows is null or "false" ) return true;
+        // "ckli plugin set" refuses an invalid value, but the World definition file can be edited by hand: a
+        // typo must not switch the protection off silently.
+        if( _releaseOnWindows != "true" )
+        {
+            monitor.Error( $"""
+                Invalid <Build {XNames.ReleaseOnWindows} /> value '{_releaseOnWindows}': 'true' or 'false' is expected.
+                Fix it with "ckli plugin set {XNames.ReleaseOnWindows} true" (or "ckli plugin unset {XNames.ReleaseOnWindows}").
+                """ );
+            return false;
+        }
+        if( OperatingSystem.IsWindows() || !CommitBuildInfo.IsReleaseConfiguration( version ) ) return true;
+        monitor.Error( $"""
+            '{repo.DisplayPath}/v{version}' is built in Release: it must be built on Windows (<Build {XNames.ReleaseOnWindows}="true" />).
+            """ );
+        return false;
     }
 
     // Splitting cannot fail: the constructor has no monitor, and a typo in the World definition file must not

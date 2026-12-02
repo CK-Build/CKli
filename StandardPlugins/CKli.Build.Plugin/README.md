@@ -74,19 +74,20 @@ below.
 
 #### Configuration
 
-The `<Build>` element of the World definition file carries one optional attribute. It is read - and its
+The `<Build>` element of the World definition file carries two optional attributes. They are read - and their
 `OnPluginSetAsync`/`PluginInfo` handling implemented - by `RepositoryBuilderPlugin`, which shares that element since
 both types live in `CKli.Build.Plugin`:
 
 ```xml
-<Build DeleteBeforeBuild="$StObjGen" />
+<Build DeleteBeforeBuild="$StObjGen" ReleaseOnWindows="true" />
 ```
 
 | Attribute | Default | What it does |
 |---|---|---|
 | `DeleteBeforeBuild` | *(empty)* | `;` separated list of git ignored files and folders that are deleted from a repository's working folder before it is built. See [`DeleteBeforeBuild`](#deletebeforebuild-not-reusing-what-a-previous-build-generated). |
+| `ReleaseOnWindows` | `false` | When `true`, the versions that are built in Release are refused outside Windows. See [`ReleaseOnWindows`](#releaseonwindows-release-builds-run-on-windows). |
 
-This is the only Standard Plugin attribute that is **not** a boolean. Like the others it is readable with
+`DeleteBeforeBuild` is the only Standard Plugin attribute that is **not** a boolean. Like the others it is readable with
 [`ckli plugin info`](../../CKli.Core/CKliCommands/README.md#plugin-info---skip-pull-stack) - which echoes the configured entries - and writable with
 [`ckli plugin set DeleteBeforeBuild "$StObjGen"`](../../CKli.Core/CKliCommands/README.md#plugin-set-name-value) or
 `ckli plugin unset DeleteBeforeBuild`, without editing the World definition file by hand. Entries are validated
@@ -690,7 +691,9 @@ been computed and is not a dry-run:
 ### Core build: `CoreBuildAsync` → `RepoBuilder`
 
 `BuildPlugin.CoreBuildAsync` is the single entry point used by the roadmap executor, the `fix` pipeline, the
-`maintenance rebuild` commands, and the version-tag issue fixers:
+`maintenance rebuild` commands, and the version-tag issue fixers. Its first statement is
+`RepositoryBuilderPlugin.CheckReleaseOS`: a version that [`ReleaseOnWindows`](#releaseonwindows-release-builds-run-on-windows)
+refuses on this machine is not built. Then it:
 
 1. Resolves the per-Repo `RepoBuilder` from `RepositoryBuilderPlugin`.
 2. Decides whether tests must run (`RepoBuilder.HasTestRun`, a persisted cache keyed by commit tree SHA, unless
@@ -761,6 +764,50 @@ Repo of the World, with no eviction/housekeeping - it exists purely to let `skip
 across CKli invocations on the same machine. `ckli world lts create` **moves** it to the new LTS World's
 `$Local/@ltsName/` folder (a creation step of `RepositoryBuilderPlugin`'s `CreateLTS` handler): the LTS World is the
 one that keeps the code those tests ran on.
+
+#### `ReleaseOnWindows`: Release builds run on Windows
+
+A World can hold projects that target Windows (WPF, Windows Forms). Outside Windows they only compile with the MSBuild
+property `EnableWindowsTargeting`, and nothing guarantees that the package such a build produces is the one a Windows
+build produces. `<Build ReleaseOnWindows="true" />` states that the versions that count are built on Windows: outside
+Windows, no command produces them. CKli knows nothing of `EnableWindowsTargeting`: the property is set in the project
+files.
+
+`RepositoryBuilderPlugin.CheckReleaseOS` refuses a version when the attribute is `true`, the version is built in
+Release (`CommitBuildInfo.IsReleaseConfiguration`) and the system is not Windows:
+
+| Version | Configuration | Outside Windows |
+|---|---|---|
+| CI | Debug | built |
+| `alpha` to `quebec` prerelease | Debug | built |
+| exploratory, `romeo` to `zulu` prerelease, stable | Release | refused |
+
+Every package is produced by `CoreBuildAsync`: the check is its first statement, before the "Useless build ...
+skipped" shortcut that returns packages that are already built. Three callers check earlier, because a refusal inside
+`CoreBuildAsync` would come too late for them:
+
+- **`ComputeAndDisplayRoadmap`** (`build`, `publish`, `*build`, `*publish`, `--dry-run` included): a regular build
+  integrates the `dev/` branches and commits before the core build. The versions checked are the ones the roadmap
+  builds and, when it publishes, the already built version of each solution that it has to publish: the core build
+  is never called for these.
+- **`DoBuildFixAsync`** (`fix build`, `fix publish`), before the first target: building a target starts by checking
+  out its `fix/` branch and may commit it.
+- **`RebuildOldAsync`** (`maintenance rebuild old`): a core build that returns nothing tags the release `+invalid`.
+
+`RepoBuilder.TestAsync` (see [`EnsureTestedAsync`](#ensuretestedasync-nothing-is-published-untested)) is not
+concerned: it builds a release again to run its tests and produces no package.
+
+`ckli plugin set` only writes `true` or `false`. With a World definition file edited by hand with another value, the
+check fails for every version, on every system, with an error that names the value: nothing is built or sent until
+it is fixed. The constructor keeps the raw text (it never throws), and a typo doesn't switch the protection off.
+
+What the check cannot see: a Release package that was built outside Windows before the attribute was set (or by a
+CKli that ignores it) is still in the local feed, and an indirect publication can send it with the closure of
+another release. When the attribute is set on a World, no "local/" release that is not a CI one should remain in
+its clones outside Windows.
+
+A CKli that doesn't know the attribute ignores it: a World that sets it also sets `MinCKliVersion`, on the root
+element of its definition file, to the first CKli version that implements it.
 
 #### `EnsureTestedAsync`: nothing is published untested
 
@@ -866,6 +913,8 @@ roadmap executor, targets are built **sequentially**, in `workflow.Targets` orde
 
 These two `maintenance rebuild` commands are maintenance tools rather than part of the normal build flow: they replay a
 past, already-tagged commit through `CoreBuildAsync` with `forceRebuild: true` to verify it still builds (`rebuild old`
-walks stable tags from newest to oldest until one succeeds, tagging failing commits `+invalid` unless `--warn-only`;
+walks stable tags from newest to oldest until one succeeds, tagging failing commits `+invalid` unless `--warn-only`,
+and stops without tagging anything on a version that [`ReleaseOnWindows`](#releaseonwindows-release-builds-run-on-windows)
+refuses;
 `rebuild version` targets one specific version of the current repository). They are typically used to validate the
 historical release chain still compiles/tests cleanly, or to force-refresh a tag's recorded build content.
