@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CK.Testing.NUnit" Version="18.0.0-0.linux" />
+    <PackageReference Include="CK.Testing.NUnit" Version="18.0.0-0.linux.1" />
   </ItemGroup>
 
   <ItemGroup>
