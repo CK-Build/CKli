@@ -720,7 +720,7 @@ The 4 Standard Plugins that currently support attributes are
 [`VersionTag`](../../StandardPlugins/CKli.VersionTag.Plugin/README.md#configuration) (`AutoFixRemovableTag`,
 `RemoveUselessFakeTag`),
 [`Publish`](../../StandardPlugins/CKli.Publish.Plugin/README.md#configuration) (`KeepLocalReleaseAfterPublish`) and
-[`Build`](../../StandardPlugins/CKli.Build.Plugin/README.md#configuration) (`DeleteBeforeBuild`).
+[`Build`](../../StandardPlugins/CKli.Build.Plugin/README.md#configuration) (`DeleteBeforeBuild`, `ReleaseOnWindows`).
 
 As usual, this modification will be "published" when `push` (typically with `--stack-only`) is executed.
 
