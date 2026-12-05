@@ -2,6 +2,7 @@ using CK.Core;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace CKli.Core;
 
@@ -29,6 +30,44 @@ public sealed record PreparedMerge( Repo Repo, string TargetBranch, string Merge
                                     s.Text( Conflicts.Count == 1 ? "1 conflict" : $"{Conflicts.Count} conflicts", ConsoleColor.Red ).Box( marginLeft: 2 ) );
         var paths = s.Unit.AddBelow( Conflicts.Select( p => s.Text( p, ConsoleColor.Yellow ) ) );
         return new Collapsable( header.AddBelow( paths ) );
+    }
+
+    /// <summary>
+    /// Gets the JSON counterpart of <see cref="ToRenderable(ScreenType)"/>, for the <see cref="JsonScreen"/>:
+    /// <c>{ "repo": "X-Core", "targetBranch": "dev/stable", "merged": "branch 'origin/dev/stable'", "conflicts": [ "path" ] }</c>.
+    /// </summary>
+    /// <returns>A new JSON object.</returns>
+    public JsonObject ToJson()
+    {
+        return new JsonObject
+        {
+            ["repo"] = Repo.DisplayPath.Path,
+            ["targetBranch"] = TargetBranch,
+            ["merged"] = Merged,
+            ["conflicts"] = new JsonArray( Conflicts.Select( c => (JsonNode)c ).ToArray() )
+        };
+    }
+
+    /// <summary>
+    /// Returns a JSON array of <see cref="ToJson()"/>.
+    /// </summary>
+    /// <param name="merges">The merges.</param>
+    /// <returns>A new JSON array.</returns>
+    public static JsonArray ToJson( IEnumerable<PreparedMerge> merges ) => new JsonArray( merges.Select( m => (JsonNode)m.ToJson() ).ToArray() );
+
+    /// <summary>
+    /// Returns the count of each <see cref="MergeOutcome"/> of a dry run: <c>{ "Merge": 1, "FastForward": 0, ... }</c>.
+    /// </summary>
+    /// <param name="outcomes">The predicted outcomes.</param>
+    /// <returns>A new JSON object.</returns>
+    public static JsonObject ToJson( IEnumerable<MergeOutcome> outcomes )
+    {
+        var result = new JsonObject();
+        foreach( var o in Enum.GetValues<MergeOutcome>() )
+        {
+            result[o.ToString()] = outcomes.Count( x => x == o );
+        }
+        return result;
     }
 
     /// <summary>

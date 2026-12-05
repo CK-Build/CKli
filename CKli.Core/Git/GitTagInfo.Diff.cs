@@ -13,7 +13,7 @@ public sealed partial class GitTagInfo
     /// <summary>
     /// Captures the differences between local and remote tags.
     /// </summary>
-    public sealed class Diff
+    public sealed partial class Diff
     {
         readonly GitTagInfo _local;
         readonly GitTagInfo _remote;

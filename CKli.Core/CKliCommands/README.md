@@ -11,6 +11,42 @@ and helped is in [`CKli.Core`'s README](../README.md#commands).
 > Each `###` heading below carries the command **and its flags**, so a new flag belongs in the heading as
 > well as in the body.
 
+## The `--json` flag
+
+The commands that tools and CI scripts read support `--json`: instead of the screen display, a single JSON
+document is written on the standard output when the command ends, and nothing else is written there.
+
+```json
+{
+  "command": "status",
+  "success": true,
+  "data": { },
+  "messages": [ { "level": "Warn", "text": "..." } ],
+  "display": [ "..." ]
+}
+```
+
+- `command` is the path of the executed command, `success` its outcome (also the exit code).
+- `data` is what the command describes: its keys are given with each command below.
+- `messages` are the errors, warnings and infos that the screen displays.
+- `display` appears only when generic code displayed something: the help of a command line that can't be
+  handled, for instance. Its items are plain text.
+
+The intrinsic commands that support it are `status`, `pull`, `fetch`, `push`, `issue`, `tag list` and
+`plugin info`. The plugins add `build`, `publish`, `*build`, `*publish` and `deps update` (Build plugin),
+`branch list` and `fix info` (HotZone plugin).
+
+`--json` can appear anywhere on the command line. It is detected before the command runs, so that nothing
+reaches the console before the document (not even the plugin compilation of a World). A command that doesn't
+support it leaves it on its command line: it fails on `Unexpected arguments: '--json'`, reported in the
+document. Interactive mode (`ckli i`) doesn't support it. `ckli exec ... --json` passes `--json` to the process
+it runs.
+
+A repository is described everywhere by the same object (`Repo.ToJson()`):
+`{ "name", "path", "index", "branch", "dirty", "operation", "conflicts", "ahead", "behind", "originUrl", "statusError" }`.
+`name` is the repository's display path, the identifier that the other objects use in their `repo` property.
+`ahead` and `behind` are null when the branch tracks no remote branch.
+
 ## Core commands
 These commands are implemented by `CKli.Core`. They apply to any Git repositories.
 
@@ -154,7 +190,7 @@ With `--folder`, the folder is opened with `xdg-open` when possible, otherwise i
 The `Log/` folder is `%LocalAppData%/CKli/Out-of-Stack-Logs/` when CKli doesn't start is a Stack folder, otherwise
 each Stack keeps its own logs in their `.PublicStack/Logs` (or `.PrivateStack/Logs`). 
 
-### `pull --branch,-b <name> --with-tags --all --continue-on-error --dry-run,-d --max-dop <n>`
+### `pull --branch,-b <name> --with-tags --all --continue-on-error --dry-run,-d --max-dop <n> --json`
 
 Pulls (fetch-merge) the Stack repository and all current Repos' local branches that track a remote branch.
 By default, remote tags are safely fetched, preserving local tags (see `cki tag fetch`). When `--with-tags`
@@ -193,7 +229,9 @@ changed are available to the plugins as `StackRepository.MergedPaths` so that th
 A pull (without tags) is implicitly executed first by `ckli push` (with its own `--branch`) and by a publication
 (without `--branch`: a publication fails on a conflict, it never leaves a merge in progress).
 
-### `fetch --all --with-tags --max-dop <n>`
+With `--json`, the data is `dryRun`, `inProgress` and `notMerged` (the merges left in progress and the ones not merged, or that would be: `[ { "repo", "targetBranch", "merged", "conflicts": [paths] } ]`), `outcomes` for a dry run (the count of each `MergeOutcome`) and `repos`, the status after the pull (see [the `--json` flag](#the---json-flag)).
+
+### `fetch --all --with-tags --max-dop <n> --json`
 Fetches all branches (and optionally the tags that are associated to any fetched objects) in the current Repos.
 
 By default, the current directory selects the Repos unless `--all` is specified.
@@ -204,6 +242,8 @@ When `--with-tags` is specified, the fetched remote tags will replace locally de
 they reference the same object. If a local tag references a different object, this will be an error.
 Use `ckli tag list` to detect conflicts.
 
+With `--json`, the data is `repos`: the status after the fetch, with the commits ahead and behind the fetched branches (see [the `--json` flag](#the---json-flag)).
+
 ### `branch push <branch> --all`
 Pushes the specified branch to its remote "origin", creating it if it doesn't exist yet.
 The branch is fetched and must be successfully merged before the push can succeed.
@@ -213,7 +253,7 @@ When applied to multiple Repos, a warning is emitted if the branch doesn't exist
 
 A branch in the `local/` or `building/` namespace cannot be pushed (see `ckli push`).
 
-### `push --branch,-b <name> --stack-only --all --continue-on-error --max-dop <n>`
+### `push --branch,-b <name> --stack-only --all --continue-on-error --max-dop <n> --json`
 Pushes the Stack repository and all Repo's local branches that track a remote branch.
 A pull is done before: it must be successful for the actual push to be done. A merge of this pull that conflicts
 is handled as `ckli pull` does: left in progress on the branch named by `--branch <name>`, not merged elsewhere.
@@ -243,7 +283,9 @@ By default, the current directory selects the Repos unless `--all` is specified.
 Any conflict is an error. Unless `--continue-on-error` is specified, the first error stops
 the push.
 
-### `status --by-branch --all --skip-pull-stack`
+With `--json`, the data is the one of [`pull`](#pull---branch-b-name---with-tags---all---continue-on-error---dry-run-d---max-dop-n---json), its `repos` being the status after the push.
+
+### `status --by-branch --all --skip-pull-stack --json`
 
 When the current directory is in a World, lists the Repos with their folder path, current branch name,
 remote commit diffs, and remote origin url. An operation that waits in the working folder follows the branch
@@ -260,6 +302,11 @@ instead of being listed in definition order.
 By default, the current directory selects the Repos unless `--all` is specified.
 
 `--skip-pull-stack` doesn't update the Stack repository first.
+
+With `--json`, the data is `stack` (`name`, `isPublic`, `workingFolder`, `originUrl`), `world`,
+`worldRepoCount` and `repos` (see [the `--json` flag](#the---json-flag)). `--by-branch` doesn't apply.
+Outside a Stack, the data is `stacks`: `[ { "url", "isPrivate", "paths": [ { "path", "isDuplicate" } ] } ]`
+(`isPrivate` is null when the Stack is registered both as public and private).
 
 ### `repo add <url> --allow-lts`
 Adds a new repository to the current world.
@@ -318,13 +365,15 @@ The World's definition file is updated and a commit is done in the Stack reposit
 
 To publish this update, a `push` (typically with `--stack-only`) must be executed.
 
-### `issue --all --fix`
+### `issue --all --fix --json`
 
 Detects issues and display them or fix the issues that can be automatically fixed when `--fix` is specified.
 When `--all` is specified, this applies to all the Repos of the current World (even if current path is in a Repo).
 
 The layout issue is fixed like `layout fix` without `--delete-aliens`: repositories not defined in the World
 are reported, never deleted.
+
+With `--json`, the data is `issues`: `[ { "repo", "kind", "title", "body" } ]`, in repository order. `repo` is null for a World issue, `kind` is `Implicit`, `AutomaticFix` or `ManualFix` and `body` is plain text. With `--fix`, each issue also has a `fixed` flag.
 
 #### The Git line endings check
 
@@ -584,7 +633,7 @@ There is no way to force a colleague's lock off: wait for it to expire, or have 
 
 ## Tag commands (list, fetch, pull, push, delete) 
 
-### `tag list --local --remote --diff-only --all`
+### `tag list --local --remote --diff-only --all --json`
 Lists local tags and/or remote tags from the current Repo or all the Repos.
 
 By default (without `--local` or `--remote`), both local and remote tags are fetched
@@ -598,6 +647,8 @@ When `--diff-only` is specified, only the differences between local and remote t
 
 When `--all` is specified, lists tags for all the Repos of the current World
 (even if the current path is in a Repo).
+
+With `--json`, the data is `repos`: `[ { "repo", "local", "remote", "diff" } ]` with the parts that the flags select. `local` and `remote` are `{ "tags": [ { "name", "commit", "annotated" } ], "invalid": [names] }`. `diff` is `{ "localInvalid", "remoteInvalid", "conflicts": [ { "name", "localCommit", "remoteCommit" } ], "localOnly", "remoteOnly", "differences": [ { "name", "diff": [flags] } ], "common" }` (no `common` with `--diff-only`).
 
 ### `tag fetch --all`
 Safe "tag pull" that preserves local tags and local tags in conflicts. This creates only new local tags.
@@ -676,12 +727,14 @@ file instead; CKli then refuses to open it with any other version and builds its
 this existed is migrated on its first open: the literal versions become `$(CKliVersion)` and a LTS World's
 implicit pin is transferred to the attribute, in one final commit per World.
 
-### `plugin info --skip-pull-stack`
+### `plugin info --skip-pull-stack --json`
 
 Provides information on installed plugins, their state, Xml configuration element and an optional message
 that can be produced by the plugin itself.
 
 `--skip-pull-stack` doesn't update the Stack repository first.
+
+With `--json`, the data is `header` and `plugins`: `[ { "name", "fullName", "status", "version", "configuration", "message" } ]` (null when the World is loaded without its plugins). `version` is null for a source plugin, `configuration` is the XML element.
 
 ### `plugin set <name> <value>`
 

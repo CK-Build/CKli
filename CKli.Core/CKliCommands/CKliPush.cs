@@ -28,6 +28,7 @@ sealed class CKliPush : Command
                     (["--all"], "Consider all the Repos' of the current World (even if current path is in a Repo)."),
                     (["--continue-on-error"], "Continues even on error. By default the first error stops the operation."),
                     (["--max-dop"], "Limits the parallelism when pulling and pushing the repositories."),
+                    ([JsonScreen.FlagName], JsonScreen.FlagDescription)
                 ],
                 summary: "Pushes the Stack repository and all Repo's local branches that track a remote branch." )
     {
@@ -42,13 +43,15 @@ sealed class CKliPush : Command
         bool stackOnly = cmdLine.EatFlag( "--stack-only" );
         bool all = cmdLine.EatFlag( "--all" );
         bool continueOnError = cmdLine.EatFlag( "--continue-on-error" );
+        bool json = cmdLine.EatFlag( JsonScreen.FlagName );
         if( !PluginBase.ParseInteger( monitor,
                                       "--max-dop",
                                       cmdLine.EatSingleOption( "--max-dop" ),
                                       out int maxDop,
                                       defaultValue: 0,
                                       minValue: 1 )
-            || !cmdLine.Close( monitor ) )
+            || !cmdLine.Close( monitor )
+            || !context.CheckJsonFlag( monitor, json, out _ ) )
         {
             return ValueTask.FromResult( false );
         }
@@ -99,7 +102,7 @@ sealed class CKliPush : Command
                     // remain untracked have no remote branch yet. The Pushing event names the ones that must be
                     // pushed anyway.
                     (bool Success, IReadOnlySet<string>? Names) trackedBranchNames = default;
-                    if( await CKliPull.DoPullAsync( monitor, world, context.Screen, repos, withTags: false, maxDop, continueOnError, branch, dryRun: false, scopeAlive )
+                    if( await CKliPull.DoPullAsync( monitor, world, context.Screen, repos, withTags: false, maxDop, continueOnError, branch, dryRun: false, setJsonData: true, scopeAlive )
                                       .ConfigureAwait( false )
                         && (trackedBranchNames = await RaisePushingAsync( monitor, context, world, repos ).ConfigureAwait( false )).Success )
                     {
@@ -114,6 +117,11 @@ sealed class CKliPush : Command
                                                                  continueOnError ? ParallelErrorBehavior.Ignore : ParallelErrorBehavior.SoftStop,
                                                                  scopeAlive )
                                                  .ConfigureAwait( false );
+                        }
+                        // The status after the push replaces the one after the pull.
+                        if( context.Screen is JsonScreen json )
+                        {
+                            json.SetData( "repos", Repo.ToJson( repos, refreshStatus: true ) );
                         }
                     }
                     else

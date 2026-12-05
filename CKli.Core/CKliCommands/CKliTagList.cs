@@ -1,6 +1,7 @@
 using CK.Core;
 using CKli.Core;
 using System;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,7 +21,8 @@ sealed class CKliTagList : Command
                     (["--local"], "Local tags only."),
                     (["--remote"], "Remote tags only."),
                     (["--diff-only"], "Displays only differences between local and remote tags."),
-                    (["--all"], "Lists for all the Repos of the current World (even if current path is in a Repo).")
+                    (["--all"], "Lists for all the Repos of the current World (even if current path is in a Repo)."),
+                    ([JsonScreen.FlagName], JsonScreen.FlagDescription)
                 ] )
     {
     }
@@ -34,13 +36,16 @@ sealed class CKliTagList : Command
         bool remote = cmdLine.EatFlag( "--remote" );
         bool local = cmdLine.EatFlag( "--local" );
         bool diffOnly = cmdLine.EatFlag( "--diff-only" );
+        bool json = cmdLine.EatFlag( JsonScreen.FlagName );
         return ValueTask.FromResult( cmdLine.Close( monitor )
-                                     && ListTags( monitor, this, context, all, local, remote, diffOnly, scopeAlive ) );
+                                     && context.CheckJsonFlag( monitor, json, out var jsonScreen )
+                                     && ListTags( monitor, this, context, jsonScreen, all, local, remote, diffOnly, scopeAlive ) );
     }
 
     static bool ListTags( IActivityMonitor monitor,
                           Command command,
                           CKliEnv context,
+                          JsonScreen? jsonScreen,
                           bool all,
                           bool local,
                           bool remote,
@@ -63,19 +68,36 @@ sealed class CKliTagList : Command
                         ? world.GetAllDefinedRepo( monitor )
                         : world.GetAllDefinedRepo( monitor, context.CurrentDirectory );
             if( repos == null ) return false;
+            // The JSON has one object per repository: { "repo": "X-Core", "local": {...}, "remote": {...}, "diff": {...} }
+            // (see GitTagInfo.ToJson and GitTagInfo.Diff.ToJson), with the parts that the flags select.
+            var jsonRepos = jsonScreen != null ? new JsonArray() : null;
+            jsonScreen?.SetData( "repos", jsonRepos );
             foreach( var repo in repos )
             {
+                JsonObject? jsonRepo = null;
+                if( jsonRepos != null )
+                {
+                    jsonRepo = new JsonObject { ["repo"] = repo.DisplayPath.Path };
+                    jsonRepos.Add( jsonRepo );
+                }
                 if( local )
                 {
                     if( !repo.GitRepository.GetLocalTags( monitor, out var tags ) )
                     {
                         return false;
                     }
-                    var link = s.Text( repo.DisplayPath, effect: TextEffect.Bold | TextEffect.Invert )
-                                    .HyperLink( new Uri( repo.WorkingFolder ) );
-                    var header = link.Box( marginRight: 1 )
-                                      .AddRight( s.Text( $"{tags.Tags.Length} local tags.", effect: TextEffect.Italic ) );
-                    context.Screen.Display( new Collapsable( header.AddBelow( tags.ToRenderable( s ) ) ) );
+                    if( jsonRepo != null )
+                    {
+                        jsonRepo["local"] = tags.ToJson();
+                    }
+                    else
+                    {
+                        var link = s.Text( repo.DisplayPath, effect: TextEffect.Bold | TextEffect.Invert )
+                                        .HyperLink( new Uri( repo.WorkingFolder ) );
+                        var header = link.Box( marginRight: 1 )
+                                          .AddRight( s.Text( $"{tags.Tags.Length} local tags.", effect: TextEffect.Italic ) );
+                        context.Screen.Display( new Collapsable( header.AddBelow( tags.ToRenderable( s ) ) ) );
+                    }
                 }
                 if( remote )
                 {
@@ -83,10 +105,17 @@ sealed class CKliTagList : Command
                     {
                         return false;
                     }
-                    var link = s.Text( repo.OriginUrl.ToString(), effect: TextEffect.Bold | TextEffect.Invert )
-                                    .HyperLink( repo.OriginUrl );
-                    var header = link.Box( marginRight: 1 ).AddRight( s.Text( $"{tags.Tags.Length} remote tags.", effect: TextEffect.Italic ) );
-                    context.Screen.Display( new Collapsable( header.AddBelow( tags.ToRenderable( s ) ) ) );
+                    if( jsonRepo != null )
+                    {
+                        jsonRepo["remote"] = tags.ToJson();
+                    }
+                    else
+                    {
+                        var link = s.Text( repo.OriginUrl.ToString(), effect: TextEffect.Bold | TextEffect.Invert )
+                                        .HyperLink( repo.OriginUrl );
+                        var header = link.Box( marginRight: 1 ).AddRight( s.Text( $"{tags.Tags.Length} remote tags.", effect: TextEffect.Italic ) );
+                        context.Screen.Display( new Collapsable( header.AddBelow( tags.ToRenderable( s ) ) ) );
+                    }
                 }
                 if( (!local && !remote) || diffOnly )
                 {
@@ -99,7 +128,11 @@ sealed class CKliTagList : Command
                         return false;
                     }
                     var diff = new GitTagInfo.Diff( localTags, remoteTags );
-
+                    if( jsonRepo != null )
+                    {
+                        jsonRepo["diff"] = diff.ToJson( withRegularTags: !diffOnly );
+                        continue;
+                    }
                     var link = s.Text( repo.DisplayPath, effect: TextEffect.Bold | TextEffect.Invert )
                                     .HyperLink( new Uri( repo.WorkingFolder ) );
                     context.Screen.Display( new Collapsable( link.AddBelow( diff.ToRenderable( s, withRegularTags: !diffOnly ) ) ) );
