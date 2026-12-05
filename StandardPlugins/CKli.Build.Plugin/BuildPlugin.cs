@@ -331,9 +331,12 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
                                                 built, goes on with the other builds (still stopping at the first failure).
                                                 """ )]
                                   [OptionName( _oContinue )]
-                                  bool continueOnSuccess = false )
+                                  bool continueOnSuccess = false,
+                                  [Description( JsonScreen.FlagDescription )]
+                                  bool json = false )
     {
-        if( !CheckRegularAndCIForce( monitor, regular, ciForce )
+        if( !context.CheckJsonFlag( monitor, json, out _ )
+            || !CheckRegularAndCIForce( monitor, regular, ciForce )
             || !ParseBuildImpacts( monitor, buildImpacts, out var vBuildImpacts )
             || !ParseWithAssets( monitor, withAssets, out var vWithAssets ) )
         {
@@ -395,9 +398,12 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
                                     [OptionName(_oDryRun)]
                                     bool dryRun = false,
                                     [Description( "Publish all the Repos, not only the current repositories and their consumers." )]
-                                    bool all = false )
+                                    bool all = false,
+                                    [Description( JsonScreen.FlagDescription )]
+                                    bool json = false )
     {
-        if( !CheckRegularAndCIForce( monitor, regular, ciForce ) ) return Task.FromResult( false );
+        if( !context.CheckJsonFlag( monitor, json, out _ )
+            || !CheckRegularAndCIForce( monitor, regular, ciForce ) ) return Task.FromResult( false );
         return UnderPublishLockAsync( monitor, dryRun, () => regular
           ? DoNonCIAsync( monitor, context, branch, maxDop, all, skipTests: false, forceTests, withTests: true, dryRun, isPullBuild: false, publish: true, BuildImpacts.Error, withAssets: [] )
           : DoCIAsync( monitor, context, branch, maxDop, all, skipTests: false, forceTests, withTests: true, ciForce, dryRun, isPullBuild: false, publish: true, BuildImpacts.Error, withAssets: [] ) );
@@ -453,9 +459,12 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
                                       [OptionName(_oDryRun)]
                                       bool dryRun = false,
                                       [Description( "Build all the Repos, not only the ones that consume or produce the current repositories." )]
-                                      bool all = false )
+                                      bool all = false,
+                                      [Description( JsonScreen.FlagDescription )]
+                                      bool json = false )
     {
-        if( !CheckRegularAndCIForce( monitor, regular, ciForce )
+        if( !context.CheckJsonFlag( monitor, json, out _ )
+            || !CheckRegularAndCIForce( monitor, regular, ciForce )
             || !ParseBuildImpacts( monitor, buildImpacts, out var vBuildImpacts )
             || !ParseWithAssets( monitor, withAssets, out var vWithAssets ) )
         {
@@ -504,9 +513,12 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
                                         [OptionName(_oDryRun)]
                                         bool dryRun = false,
                                         [Description( "Publish all the Repos, not only the ones that consume or produce the current repositories." )]
-                                        bool all = false )
+                                        bool all = false,
+                                        [Description( JsonScreen.FlagDescription )]
+                                        bool json = false )
     {
-        if( !CheckRegularAndCIForce( monitor, regular, ciForce ) ) return Task.FromResult( false );
+        if( !context.CheckJsonFlag( monitor, json, out _ )
+            || !CheckRegularAndCIForce( monitor, regular, ciForce ) ) return Task.FromResult( false );
         return UnderPublishLockAsync( monitor, dryRun, () => regular
          ? DoNonCIAsync( monitor, context, branch, maxDop, all, skipTests: false, forceTests, withTests: true, dryRun, isPullBuild: true, publish: true, BuildImpacts.Error, withAssets: [] )
          : DoCIAsync( monitor, context, branch, maxDop, all, skipTests: false, forceTests, withTests: true, ciForce, dryRun, isPullBuild: true, publish: true, BuildImpacts.Error, withAssets: [] ) );
@@ -773,7 +785,14 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
                                       withAssets );
         if( roadmap != null  )
         {
-            context.Screen.Display( roadmap.ToRenderable );
+            if( context.Screen is JsonScreen json )
+            {
+                json.SetData( "roadmap", roadmap.ToJson() );
+            }
+            else
+            {
+                context.Screen.Display( roadmap.ToRenderable );
+            }
         }
         return roadmap;
 

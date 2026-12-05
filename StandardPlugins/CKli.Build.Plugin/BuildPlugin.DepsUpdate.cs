@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -79,8 +80,14 @@ public sealed partial class BuildPlugin
                                              bool byRepo = false,
                                              [Description( "Only display the upgrades." )]
                                              [OptionName( _oDryRun )]
-                                             bool dryRun = false )
+                                             bool dryRun = false,
+                                             [Description( JsonScreen.FlagDescription )]
+                                             bool json = false )
     {
+        if( !context.CheckJsonFlag( monitor, json, out var jsonScreen ) )
+        {
+            return false;
+        }
         if( stable && prerelease )
         {
             monitor.Error( "--stable and --prerelease are exclusive." );
@@ -143,8 +150,21 @@ public sealed partial class BuildPlugin
                                   .ConfigureAwait( false );
         if( map == null ) return false;
 
-        DisplayUpgrades( monitor, context, map, byRepo );
-        if( !dryRun && !Apply( monitor, context, map, branchName, allowDowngrade ) ) return false;
+        if( jsonScreen != null )
+        {
+            // "--by-repo" is a display option: the JSON is by repository and lists every target.
+            jsonScreen.SetData( "deps", ToJson( map ) );
+            jsonScreen.SetData( "applied", false );
+        }
+        else
+        {
+            DisplayUpgrades( monitor, context, map, byRepo );
+        }
+        if( !dryRun )
+        {
+            if( !Apply( monitor, context, map, branchName, allowDowngrade ) ) return false;
+            jsonScreen?.SetData( "applied", !map.IsEmpty );
+        }
         return RecordReferenceProfiles( monitor, map, branchName, dryRun );
     }
 
@@ -200,11 +220,58 @@ public sealed partial class BuildPlugin
                 }
             }
         }
-        context.Screen.Display( context.Screen.ScreenType.Text( $"""
-            Updated {map.UpgradeCount} package(s) in {map.Upgrades.Length} repositories on '{branchName.DevName}'.
-            Run 'ckli build' to rebuild them.
-            """ ) );
+        if( context.Screen is not JsonScreen )
+        {
+            context.Screen.Display( context.Screen.ScreenType.Text( $"""
+                Updated {map.UpgradeCount} package(s) in {map.Upgrades.Length} repositories on '{branchName.DevName}'.
+                Run 'ckli build' to rebuild them.
+                """ ) );
+        }
         return true;
+    }
+
+    // The JSON counterpart of DisplayUpgrades:
+    // {
+    //   "branch": "stable",
+    //   "narrow": false,
+    //   "upgradeCount": 2,
+    //   "downgradeCount": 0,
+    //   "repos": [ { "repo": "X-Core", "isPivot": true, "needsBranch": false,
+    //                "upgrades": [ { "packageId": "Y", "current": "1.0.0", "target": "1.1.0", "isDowngrade": false, "origin": "..." } ] } ],
+    //   "targets": [ { "packageId": "Y", "version": "1.1.0", "state": "Bound", "origin": "...", "bound": "1.0.0[Stable]" } ]
+    // }
+    // The "targets" carry the blocked (state "Conflict") and held back (state "OutOfBound") packages.
+    static JsonObject ToJson( UpgradeMap map )
+    {
+        return new JsonObject
+        {
+            ["branch"] = map.Graph.BranchName.Name,
+            ["narrow"] = map.AnalysisOptions.Narrow,
+            ["upgradeCount"] = map.UpgradeCount,
+            ["downgradeCount"] = map.DowngradeCount,
+            ["repos"] = new JsonArray( map.Upgrades.Select( r => (JsonNode)new JsonObject
+            {
+                ["repo"] = r.Repo.DisplayPath.Path,
+                ["isPivot"] = r.Solution.IsPivot,
+                ["needsBranch"] = r.NeedsBranch,
+                ["upgrades"] = new JsonArray( r.Upgrades.Select( u => (JsonNode)new JsonObject
+                {
+                    ["packageId"] = u.Current.PackageId,
+                    ["current"] = u.Current.Version.ToString(),
+                    ["target"] = u.Target.ToString(),
+                    ["isDowngrade"] = u.IsDowngrade,
+                    ["origin"] = map.Targets.FirstOrDefault( t => t.PackageId.Equals( u.Current.PackageId, StringComparison.OrdinalIgnoreCase ) )?.Origin
+                } ).ToArray() )
+            } ).ToArray() ),
+            ["targets"] = new JsonArray( map.Targets.Select( t => (JsonNode)new JsonObject
+            {
+                ["packageId"] = t.PackageId,
+                ["version"] = t.Version?.ToString(),
+                ["state"] = t.State.ToString(),
+                ["origin"] = t.Origin,
+                ["bound"] = t.Bound?.ToString()
+            } ).ToArray() )
+        };
     }
 
     static string CreateCommitMessage( UpgradeMap.RepoUpgrades r )

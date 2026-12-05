@@ -116,6 +116,12 @@ displays both predictions for every branch, each one resolved with the `HotGraph
 branch model is not inert, though: the `AutoFixDevBranch` repairs still happen. `branch close` prepares its merge the same way, on the parent's `dev/` branch: the
 branch stays opened until the merge is committed and the close is run again.
 
+`branch list --json` (see [the `--json` flag](../../CKli.Core/CKliCommands/README.md#the---json-flag)) sets `world` and
+`branches`, one object per opened branch in display order: `name`, `parent`, `depth`, `link` (null for the root
+branch, that has a `repoCount`), and for the other ones `changes` (`changed` and `tips` repositories, `unchanged`,
+`weightRepoCount`, `weightProjectCount`), `close` and `sync` (null when nothing would be merged, otherwise
+`fastForwards`, `merges` and the `conflicts` and `unknown` repositories).
+
 The merges left in progress are reported to the command (`PreparedMerge`, through the `onPreparedMerge`
 callback of `HotBranch.Synchronize` and `HotBranch.Close`) and displayed together at its end, one collapsable
 per repository: the repository (linked to its working folder), the checked out branch, what is merged and the
@@ -155,7 +161,7 @@ and cancelled with three commands exposed by `HotZonePlugin`:
 | Command | Description |
 |---|---|
 | `fix start <version> [--move-branch] [--with-empty-commit]` | Starts (or restarts) a Fix Workflow for the given `Major` or `Major.Minor` version of the current repo. |
-| `fix info` | Dumps the current Fix Workflow, if any. |
+| `fix info [--json]` | Dumps the current Fix Workflow, if any. With `--json`, the data is `workflow` (null when there is none): `origin`, `fixedVersion` and the `targets` (`repo`, `branch`, `toFixCommit`, `toFixVersion`, `targetVersion`, `rank`). |
 | `fix push` | Pushes the targets' `fix/` branches to their remote (creating them if needed) so that another developer can join the fix. The `local/` version tags are deliberately not pushed — see [`Fix-Workflow.md`](../Fix-Workflow.md#sharing-a-fix-in-progress). |
 | `fix cancel` | Cancels the current Fix Workflow and destroys the local releases it may have created. |
 

@@ -87,7 +87,7 @@ both types live in `CKli.Build.Plugin`:
 | `DeleteBeforeBuild` | *(empty)* | `;` separated list of git ignored files and folders that are deleted from a repository's working folder before it is built. See [`DeleteBeforeBuild`](#deletebeforebuild-not-reusing-what-a-previous-build-generated). |
 
 This is the only Standard Plugin attribute that is **not** a boolean. Like the others it is readable with
-[`ckli plugin info`](../../CKli.Core/CKliCommands/README.md#plugin-info---skip-pull-stack) - which echoes the configured entries - and writable with
+[`ckli plugin info`](../../CKli.Core/CKliCommands/README.md#plugin-info---skip-pull-stack---json) - which echoes the configured entries - and writable with
 [`ckli plugin set DeleteBeforeBuild "$StObjGen"`](../../CKli.Core/CKliCommands/README.md#plugin-set-name-value) or
 `ckli plugin unset DeleteBeforeBuild`, without editing the World definition file by hand. Entries are validated
 before being written, so an entry that escapes the working folder cannot be persisted into a configuration that
@@ -119,6 +119,7 @@ All build-family commands share a common set of options (declared once as `const
 | `--continue` | `build --focus` only. Once the pivots and their upstreams are successfully built, goes on with the other builds (their consumers). |
 | `--build-impacts <commit\|discard>` | `build` and `*build` only. What to do with the files that a build creates, modifies or deletes: they fail the build by default - see [below](#build-impacts-what-a-build-leaves-in-the-working-folder). |
 | `--with-assets [values...]` | `build` and `*build` only. Runs the `Deployment/GenerateAssets.cs` scripts, which a `build` skips by default (a publication always runs them, without values). Without values every asset is generated, otherwise the values are given to the scripts after the version (no white space nor comma). The version tag records the request (`BuildContentInfo.AssetsNotGenerated`/`AssetsRequest`): a version that doesn't satisfy a request is built again (`MissingAssets`). CKli doesn't know what "everything" is: a request is compared to the recorded one, `--with-assets A` is satisfied by "everything" or by a request that contains `A`, and "everything" only by "everything". |
+| `--json` | Writes a JSON document instead of the screen display (see [below](#the---json-document)). Also supported by `deps update`. |
 
 | `[CommandPath]` | Method | Description |
 |---|---|---|
@@ -141,6 +142,30 @@ funnel into the same `DoCIAsync`/`DoNonCIAsync` â†’ `ComputeAndDisplayRoadmap` â
 branch, deletes the remote `dev/` and, for `publish`, creates the actual release), so it is the one that has to be
 asked for by name. `--regular` and `--ci.0` are mutually exclusive and refused together
 (`BuildPlugin.CheckReleaseAndCIForce`).
+
+#### The `--json` document
+
+With `--json` (see [the `--json` flag](../../CKli.Core/CKliCommands/README.md#the---json-flag)), the four commands
+display nothing: the `JsonScreen`'s data is filled by the same code that displays.
+
+- `roadmap` (`Roadmap.ToJson()`, set by `ComputeAndDisplayRoadmap`): the `branch`, the `ciBuildMode` (`CI`, `CIForce`
+  or `Regular`), `isPullBuild`, `mustPublish`, `dryRun`, `focus`, the `publishableStatus`, the `buildCount` and the
+  `solutions` in build order. A solution is the roadmap row: `repo`, `rank`, `isPivot`, `isPivotUpstream`,
+  `currentVersion`, `mustBuild`, `buildNumber`, `targetVersion` (null when not built), `buildReasons` (the
+  `MustBuildReason` flags), the `updates` counts (`upstreams`, `configuration`, `discrepancies`), `hasPendingUpdates`,
+  `isOutOfFocus`, `testStatus` and `publishableStatus`.
+- `builds` (`RoadmapExecutor.DisplayOutcome`): one outcome per build, in completion order: `repo`, `buildNumber`,
+  `targetVersion`, `success`, `alreadyBuilt`, `produced` (`"Id@Version"`), `failedStep`, `logFile` and the build's
+  warnings and errors in `messages`.
+- `publish` (set by the Publish plugin's verdict): `canPublish`, `status` and the `gate`: `isValid`,
+  `requiredPublications` (`repo`, `version`, `testStatus`), `alreadyPublishedAliens`, `discrepancies` (`consumer`,
+  `required`, `producer`, `produced`), `solutionsToBuild`, `buildingAliens` and `missingArtifacts`.
+
+`deps update --json` sets `deps` and `applied` instead of its report: `deps` is the `branch`, `narrow`, the
+`upgradeCount` and `downgradeCount`, the `repos` (`repo`, `isPivot`, `needsBranch`, `upgrades`: `packageId`, `current`,
+`target`, `isDowngrade`, `origin`) and every `target` (`packageId`, `version`, `state`, `origin`, `bound`): the blocked
+packages are the `Conflict` ones, the held back ones are `OutOfBound`. `applied` is true once the upgrades are
+committed. `--by-repo` doesn't apply.
 
 ### Build impacts: what a build leaves in the working folder
 

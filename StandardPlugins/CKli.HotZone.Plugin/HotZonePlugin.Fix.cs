@@ -495,16 +495,25 @@ public sealed partial class HotZonePlugin
     /// </summary>
     /// <param name="monitor">The monitor to use.</param>
     /// <param name="context">The minimal CKli context.</param>
+    /// <param name="json">See <see cref="JsonScreen"/>.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( "Dumps the current Fix Workflow." )]
     [CommandPath( "fix info" )]
-    public bool FixInfo( IActivityMonitor monitor, CKliEnv context )
+    public bool FixInfo( IActivityMonitor monitor,
+                         CKliEnv context,
+                         [Description( JsonScreen.FlagDescription )]
+                         bool json = false )
     {
-        if( !FixWorkflow.Load( monitor, World, out var workflow ) )
+        if( !context.CheckJsonFlag( monitor, json, out var jsonScreen )
+            || !FixWorkflow.Load( monitor, World, out var workflow ) )
         {
             return false;
         }
-        if( workflow == null )
+        if( jsonScreen != null )
+        {
+            jsonScreen.SetData( "workflow", workflow?.ToJson() );
+        }
+        else if( workflow == null )
         {
             monitor.Info( ScreenType.ScreenTag, "There is no current Fix Workflow." );
         }
