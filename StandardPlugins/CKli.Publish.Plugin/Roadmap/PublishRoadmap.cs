@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -69,6 +70,20 @@ sealed class PublishRoadmap
     internal IRenderable ToRenderable( ScreenType screen, BranchNamespace branches, Func<RepoReleaseInfo, TestStatus> requiredTestStatus )
     {
         return _gate.ToRenderable( screen, _roadmap, branches, requiredTestStatus ) ?? screen.Unit;
+    }
+
+    /// <summary>
+    /// The JSON counterpart of <see cref="ToRenderable"/>: <c>{ "canPublish": true, "status": "PublishRequired", "gate": {...} }</c>
+    /// (see <see cref="PublishedProfileBuilder.ToJson"/>).
+    /// </summary>
+    internal JsonObject ToJson( Func<RepoReleaseInfo, TestStatus> requiredTestStatus )
+    {
+        return new JsonObject
+        {
+            ["canPublish"] = CanPublish,
+            ["status"] = Status.ToString(),
+            ["gate"] = _gate.ToJson( requiredTestStatus )
+        };
     }
 
     /// <param name="lease">

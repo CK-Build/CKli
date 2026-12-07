@@ -142,6 +142,10 @@ public static partial class CKliTestHelperExtensions
             {
                 Throw.InvalidOperationException( $"Unable to read the Stack's World '{worldHostName}' <Plugins> element." );
             }
+            // The branches that the host World has opened (<BranchModel Root="stable"><Explo Name="explo/x" ... /></BranchModel>)
+            // are its work state, not a configuration: a test World opens the branches it is about and inherits none of them
+            // (an inherited "explo/x" would appear in every branch list of the tests).
+            stackPlugins.Elements( "BranchModel" ).Nodes().Remove();
             return stackPlugins;
         }
 

@@ -502,11 +502,17 @@ public sealed class PublishPlugin : PrimaryPluginBase
                                 : _build.GetUntestedReleases( monitor, GetRequiredReleases( publish ) )
                                         .Select( r => (r.Repo, r.Version) )
                                         .ToHashSet();
-        screen.Display( s => publish.ToRenderable( s,
-                                                   _branchModel.BranchNamespace,
-                                                   r => untestedRequired == null || untestedRequired.Contains( (r.Repo, r.Version) )
-                                                          ? TestStatus.WillTest
-                                                          : TestStatus.Tested ) );
+        Func<RepoReleaseInfo, TestStatus> testStatus = r => untestedRequired == null || untestedRequired.Contains( (r.Repo, r.Version) )
+                                                              ? TestStatus.WillTest
+                                                              : TestStatus.Tested;
+        if( screen is JsonScreen json )
+        {
+            json.SetData( "publish", publish.ToJson( testStatus ) );
+        }
+        else
+        {
+            screen.Display( s => publish.ToRenderable( s, _branchModel.BranchNamespace, testStatus ) );
+        }
     }
 
     async Task OnRoadmapBuildAsync( IActivityMonitor monitor, RoadmapBuildEventArgs e, CancellationToken cancellation )

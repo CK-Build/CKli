@@ -109,6 +109,7 @@ public sealed partial class World
                                           continueOnError,
                                           branch: null,
                                           dryRun: false,
+                                          setJsonData: false,
                                           _scopeAlive );
     }
 }

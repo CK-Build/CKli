@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace CKli.Core;
 
@@ -148,6 +149,23 @@ public sealed partial class World
             else title = "⚙ " + title;
             return new Collapsable( screenType.Text( title ).AddBelow( _body ) );
         }
+
+        /// <summary>
+        /// Gets the JSON counterpart of <see cref="ToRenderable(ScreenType)"/>, for the <see cref="JsonScreen"/>:
+        /// <c>{ "repo": "X-Core", "kind": "AutomaticFix", "title": "...", "body": "..." }</c>.
+        /// The "repo" is null for a World issue and the "body" is the plain text of the <see cref="Body"/>.
+        /// </summary>
+        /// <returns>A new JSON object.</returns>
+        public JsonObject ToJson()
+        {
+            return new JsonObject
+            {
+                ["repo"] = _repo?.DisplayPath.Path,
+                ["kind"] = _kind.ToString(),
+                ["title"] = _title,
+                ["body"] = JsonScreen.ToText( _body )
+            };
+        }
     }
 
     internal async Task<bool> HandleIssuesAsync( IActivityMonitor monitor,
@@ -155,8 +173,26 @@ public sealed partial class World
                                                  List<Issue> issues,
                                                  bool displayIssues,
                                                  bool applyAutoFixes,
-                                                 CancellationToken cancellation )
+                                                 CancellationToken cancellation,
+                                                 bool setJsonData = false )
     {
+        // For "ckli issue" (setJsonData) with the JsonScreen, the issues are listed (with a "fixed" flag for the ones
+        // that "--fix" handles): their JSON objects are updated by the fix loop below (this is not concurrent).
+        Dictionary<Issue, JsonObject>? jsonIssues = null;
+        if( setJsonData && context.Screen is JsonScreen json )
+        {
+            jsonIssues = new Dictionary<Issue, JsonObject>();
+            var jsonArray = new JsonArray();
+            foreach( var i in issues.OrderBy( i => i.Repo?.Index ?? -1 ) )
+            {
+                var o = i.ToJson();
+                if( applyAutoFixes ) o["fixed"] = false;
+                jsonIssues.Add( i, o );
+                jsonArray.Add( o );
+            }
+            json.SetData( "issues", jsonArray );
+            displayIssues = false;
+        }
         if( issues.Count == 0 )
         {
             monitor.Info( ScreenType.ScreenTag, "No issues found." );
@@ -211,6 +247,7 @@ public sealed partial class World
                                                 return false;
                                             }
                                             monitor.Info( $"Fixed '{i.Title}'." );
+                                            if( jsonIssues != null ) jsonIssues[i]["fixed"] = true;
                                         }
                                     }
                                     catch( OperationCanceledException ex ) when( ex.CancellationToken == cancellation )

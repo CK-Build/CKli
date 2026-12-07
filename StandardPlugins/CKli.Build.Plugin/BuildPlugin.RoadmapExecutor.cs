@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -411,9 +412,9 @@ public sealed partial class BuildPlugin
             var s = screen.ScreenType;
             IRenderable outcome;
             string? logFile = null;
+            string? failedStep = null;
             if( result == null )
             {
-                string? failedStep = null;
                 var shown = new List<ActivityMonitorSimpleCollector.Entry>( entries.Count );
                 foreach( var e in entries )
                 {
@@ -425,6 +426,14 @@ public sealed partial class BuildPlugin
                     shown.Add( e );
                 }
                 entries = shown;
+            }
+            if( screen is JsonScreen json )
+            {
+                json.AppendData( "builds", ToJson( build, result, entries, failedStep, logFile ) );
+                return;
+            }
+            if( result == null )
+            {
                 outcome = s.Text( $"⏚/v{build.TargetVersion}", ConsoleColor.Red ).Box( marginLeft: 1 )
                            .AddRight( s.Text( $"{failedStep ?? "build"} failed.", ConsoleColor.Red ).Box( marginLeft: 1 ) );
             }
@@ -449,6 +458,27 @@ public sealed partial class BuildPlugin
                                              .Box( marginLeft: 8 ) );
             }
             screen.Display( display );
+
+            // The JSON counterpart of the outcome row.
+            static JsonObject ToJson( Roadmap.BuildInfo build,
+                                      BuildResult? result,
+                                      IReadOnlyList<ActivityMonitorSimpleCollector.Entry> entries,
+                                      string? failedStep,
+                                      string? logFile )
+            {
+                return new JsonObject
+                {
+                    ["repo"] = build.Solution.Repo.DisplayPath.Path,
+                    ["buildNumber"] = build.Solution.BuildNumber,
+                    ["targetVersion"] = build.TargetVersion.ToString(),
+                    ["success"] = result != null,
+                    ["alreadyBuilt"] = result?.SkippedBuild ?? false,
+                    ["produced"] = new JsonArray( (result?.Produced ?? []).Select( p => (JsonNode)p.ToString() ).ToArray() ),
+                    ["failedStep"] = result == null ? failedStep ?? "build" : null,
+                    ["logFile"] = logFile,
+                    ["messages"] = new JsonArray( entries.Select( e => (JsonNode)JsonScreen.CreateMessage( e.MaskedLevel, e.Text ) ).ToArray() )
+                };
+            }
         }
 
         // This doesn't catch exception. When called with a true _singleBuild, this is a unhandled

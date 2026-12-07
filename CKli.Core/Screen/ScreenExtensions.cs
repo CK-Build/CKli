@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace CKli.Core;
 
@@ -221,6 +222,25 @@ public static class ScreenExtensions
 
     internal static void DisplayPluginInfo( this IScreen screen, string headerText, List<World.DisplayInfoPlugin>? infos )
     {
+        // { "header": "...", "plugins": [ { "name": "Build", "fullName": "CKli.Build.Plugin", "status": "...",
+        //   "version": "1.0.0" (null for a source plugin), "configuration": "<Build />", "message": "..." } ] }
+        // "plugins" is null when the World is loaded without its plugins.
+        if( screen is JsonScreen json )
+        {
+            json.SetData( "header", headerText );
+            json.SetData( "plugins", infos == null
+                                        ? null
+                                        : new JsonArray( infos.Select( i => (JsonNode)new JsonObject
+                                        {
+                                            ["name"] = i.ShortName,
+                                            ["fullName"] = i.FullName,
+                                            ["status"] = i.Status.GetTextStatus(),
+                                            ["version"] = i.Version?.Version?.ToString(),
+                                            ["configuration"] = i.Configuration?.ToString(),
+                                            ["message"] = i.Message != null ? JsonScreen.ToText( i.Message ) : null
+                                        } ).ToArray() ) );
+            return;
+        }
         var s = screen.ScreenType;
         IRenderable display = s.Text( headerText );
         if( infos != null )

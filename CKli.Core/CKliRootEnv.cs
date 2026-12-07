@@ -133,6 +133,11 @@ public static partial class CKliRootEnv
 
         static IScreen CreateScreen( CommandLineArguments? arguments )
         {
+            // The "--json" flag wins: nothing but the JSON document must reach the console.
+            if( arguments != null && arguments.HasJsonFlag )
+            {
+                return new JsonScreen( writeToConsole: true );
+            }
             bool forceAnsi = false;
             var optScreen = arguments?.ScreenOption;
             if( optScreen != null )

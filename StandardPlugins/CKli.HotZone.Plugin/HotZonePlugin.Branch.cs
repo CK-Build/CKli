@@ -176,9 +176,12 @@ public sealed partial class HotZonePlugin
                             CKliEnv context,
                             [Description( "Link type (Regular, CI or Full) that the synchronization predictions consider instead of the configured ones." )]
                             [OptionName( "--link,-l" )]
-                            string? link = null )
+                            string? link = null,
+                            [Description( JsonScreen.FlagDescription )]
+                            bool json = false )
     {
-        return _branchModel.DisplayBranchList( monitor, context, link, CreateVersionResolverProvider() );
+        return context.CheckJsonFlag( monitor, json, out _ )
+               && _branchModel.DisplayBranchList( monitor, context, link, CreateVersionResolverProvider() );
     }
 
     /// <summary>

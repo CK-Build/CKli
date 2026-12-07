@@ -1,7 +1,9 @@
 using CK.Core;
 using LibGit2Sharp;
 using System;
+using System.Collections.Generic;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Xml.Linq;
 
@@ -210,6 +212,63 @@ public sealed class Repo
     public IRenderable ToNameRenderable( ScreenType screenType, bool willBeWritten )
     {
         return ToNameRenderable( screenType, GetNameStyle( willBeWritten ) );
+    }
+
+    /// <summary>
+    /// Returns the JSON description of this repository for the <see cref="JsonScreen"/>: this is the JSON
+    /// counterpart of <see cref="ToRenderable(ScreenType, bool, bool, bool)"/> with all its columns.
+    /// <code>
+    /// {
+    ///   "name": "CK-Core",                  // The DisplayPath: the identifier of the repository in every JSON.
+    ///   "path": "C:/Dev/CK/CK-Core",        // The WorkingFolder.
+    ///   "index": 0,                         // The index in the World.
+    ///   "branch": "dev/stable",             // The current branch name ("(no branch)" for a detached head).
+    ///   "dirty": false,
+    ///   "operation": null,                  // The pending operation ("Merge", "Rebase", etc.) or null.
+    ///   "conflicts": 0,
+    ///   "ahead": 0,                         // Null when the branch doesn't track a remote branch.
+    ///   "behind": 0,                        // Null when the branch doesn't track a remote branch.
+    ///   "originUrl": "https://...",
+    ///   "statusError": null                 // The error when the status cannot be read.
+    /// }
+    /// </code>
+    /// </summary>
+    /// <param name="refreshStatus">
+    /// True to read the <see cref="GitStatus"/> again: the status is cached and a command that changed the
+    /// repository (a pull, a push, a fetch) must refresh it.
+    /// </param>
+    /// <returns>A new JSON object.</returns>
+    public JsonObject ToJson( bool refreshStatus = false )
+    {
+        if( refreshStatus ) _status = _git.GetSimpleStatusInfo();
+        var status = GitStatus;
+        return new JsonObject
+        {
+            ["name"] = DisplayPath.Path,
+            ["path"] = WorkingFolder.Path,
+            ["index"] = _index,
+            ["branch"] = status.CurrentBranchName,
+            ["dirty"] = status.IsDirty,
+            ["operation"] = status.Operation == CurrentOperation.None ? null : status.Operation.ToString(),
+            ["conflicts"] = status.ConflictCount,
+            ["ahead"] = status.CommitAhead,
+            ["behind"] = status.CommitBehind,
+            ["originUrl"] = OriginUrl.ToString(),
+            ["statusError"] = status.StatusError
+        };
+    }
+
+    /// <summary>
+    /// Returns a JSON array of <see cref="ToJson(bool)"/>.
+    /// </summary>
+    /// <param name="repos">The repositories.</param>
+    /// <param name="refreshStatus">True to read the <see cref="GitStatus"/> again.</param>
+    /// <returns>A new JSON array.</returns>
+    public static JsonArray ToJson( IEnumerable<Repo> repos, bool refreshStatus = false )
+    {
+        var result = new JsonArray();
+        foreach( var r in repos ) result.Add( r.ToJson( refreshStatus ) );
+        return result;
     }
 
     /// <summary>

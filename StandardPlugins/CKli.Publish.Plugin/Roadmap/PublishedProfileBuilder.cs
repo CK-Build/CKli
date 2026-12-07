@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace CKli.Publish.Plugin;
 
@@ -480,6 +481,54 @@ sealed class PublishedProfileBuilder
                                 screen.Text( last ? release.ToString() : release + "," ).Box( marginRight: last ? 0 : 1 ) );
             }
             return r;
+        }
+    }
+
+    /// <summary>
+    /// The JSON counterpart of <see cref="ToRenderable"/>:
+    /// <code>
+    /// {
+    ///   "isValid": true,
+    ///   "requiredPublications": [ { "repo": "X-Core", "version": "1.0.0", "testStatus": "Tested" } ],
+    ///   "alreadyPublishedAliens": [ { "repo": "X-Util", "version": "2.1.0" } ],
+    ///   "discrepancies": [ { "consumer": "X-Web", "required": "X.Core@1.0.0", "producer": "X-Core", "produced": "1.1.0" } ],
+    ///   "solutionsToBuild": [ "X-Core" ],
+    ///   "buildingAliens": [ { "repo": "...", "version": "..." } ],
+    ///   "missingArtifacts": [ { "repo": "...", "version": "..." } ]
+    /// }
+    /// </code>
+    /// </summary>
+    internal JsonObject ToJson( Func<RepoReleaseInfo, TestStatus> requiredTestStatus )
+    {
+        return new JsonObject
+        {
+            ["isValid"] = IsValid,
+            ["requiredPublications"] = Releases( _requiredPublications, requiredTestStatus ),
+            ["alreadyPublishedAliens"] = Releases( _alreadyPublishedAliens ),
+            ["discrepancies"] = new JsonArray( _discrepancies.Select( d => (JsonNode)new JsonObject
+            {
+                ["consumer"] = d.Consumer.Repo.DisplayPath.Path,
+                ["required"] = d.Required.ToString(),
+                ["producer"] = d.Producer.Repo.DisplayPath.Path,
+                ["produced"] = d.Produced.ToString()
+            } ).ToArray() ),
+            ["solutionsToBuild"] = new JsonArray( _solutionsToBuild.Select( s => (JsonNode)s.Repo.DisplayPath.Path ).ToArray() ),
+            ["buildingAliens"] = Releases( _buildingAliens ),
+            ["missingArtifacts"] = Releases( _missingArtifacts )
+        };
+
+        static JsonArray Releases( ImmutableArray<RepoReleaseInfo> releases, Func<RepoReleaseInfo, TestStatus>? testStatus = null )
+        {
+            return new JsonArray( releases.Select( r =>
+            {
+                var o = new JsonObject
+                {
+                    ["repo"] = r.Repo.DisplayPath.Path,
+                    ["version"] = r.Version.ToString()
+                };
+                if( testStatus != null ) o["testStatus"] = testStatus( r ).ToString();
+                return (JsonNode)o;
+            } ).ToArray() );
         }
     }
 
