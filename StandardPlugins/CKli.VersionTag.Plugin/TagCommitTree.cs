@@ -311,13 +311,17 @@ public sealed partial class TagCommitTree
             if( _tip.Sha != LastStable.Commit.Sha || _content.Count != 1 )
             {
                 // First, use the tags.
-                // The branch fakes and the versions they declare are not successors of the LastStable: they are
-                // ignored (a tree based on a branch fake doesn't compute a version change, see ComputeTargetVersion).
+                // The branch fakes that the Tip contains and the versions they declare are not successors of the
+                // LastStable: they are ignored (a tree based on a branch fake doesn't compute a version change, see
+                // ComputeTargetVersion).
+                // A version with the numbers of a branch fake that the Tip doesn't contain belongs to its own branch
+                // and counts (CK-TypeScript, 2026-12-02: "v4.0.0-0.linux" of "explo/linux" and the "v4.0.0+fake" of
+                // "explo/uc").
                 var last = LastStable.Version;
                 var branchFakes = _hotZone.VersionTagInfo.BranchFakes;
                 foreach( var x in _content )
                 {
-                    if( x.Item1.IsBranchFake || branchFakes.Any( f => f.Version.SameStableAs( x.Item1.Version ) ) )
+                    if( x.Item1.IsBranchFake || branchFakes.Any( f => f.Version.SameStableAs( x.Item1.Version ) && _content.Any( c => c.Item1 == f ) ) )
                     {
                         continue;
                     }
