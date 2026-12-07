@@ -357,8 +357,8 @@ try
     }
 
     Invoke-Step "Reinstall CKli global tool" {
-        # Up one folder to avoid nuget.config packageSourceMapping issues.
-        Push-Location $env:TEMP
+        # Out of the repository, in the temporary folder of any OS: avoids the nuget.config packageSourceMapping issues.
+        Push-Location ([System.IO.Path]::GetTempPath())
         try 
         {
             & dotnet tool uninstall --global CKli | Out-Null
