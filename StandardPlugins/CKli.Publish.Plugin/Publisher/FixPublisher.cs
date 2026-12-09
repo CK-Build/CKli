@@ -35,15 +35,16 @@ sealed class FixPublisher : BasePublisher
     /// <param name="tag">The tag that carries the version.</param>
     /// <param name="content">The content (packages and asset files) to publish.</param>
     /// <param name="cancel">Cancellation token.</param>
-    /// <returns>True on success, false on error (logged).</returns>
-    public Task<bool> PublishAsync( IActivityMonitor monitor,
-                                    Repo repo,
-                                    string branchName,
-                                    SVersion version,
-                                    Tag tag,
-                                    BuildContentInfo content,
-                                    CancellationToken cancel )
+    /// <returns>True on success, false on error (logged): a feed that misses the packages is an error.</returns>
+    public async Task<bool> PublishAsync( IActivityMonitor monitor,
+                                          Repo repo,
+                                          string branchName,
+                                          SVersion version,
+                                          Tag tag,
+                                          BuildContentInfo content,
+                                          CancellationToken cancel )
     {
-        return PublishCoreAsync( monitor, repo, branchName, null, ImmutableArray<string>.Empty, null, version, tag, null, content, cancel );
+        return await PublishCoreAsync( monitor, repo, branchName, null, ImmutableArray<string>.Empty, null, version, tag, null, content,
+                                       packagesOnly: false, cancel ).ConfigureAwait( false ) == PublishOutcome.Published;
     }
 }

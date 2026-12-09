@@ -4,6 +4,7 @@ using CKli.BranchModel.Plugin;
 using CKli.Build.Plugin;
 using CKli.Core;
 using LibGit2Sharp;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,9 +36,12 @@ sealed class RoadmapPublisher : BasePublisher
     /// </summary>
     /// <param name="monitor">The monitor to use.</param>
     /// <param name="solution">The build solution to publish.</param>
+    /// <param name="packagesOnly">
+    /// True when an upstream of the solution is not released: only the packages are pushed (to the open feeds).
+    /// </param>
     /// <param name="cancellation">Cancellation token.</param>
-    /// <returns>True on success, false on error (logged).</returns>
-    public Task<bool> PublishAsync( IActivityMonitor monitor, Roadmap.BuildSolution solution, CancellationToken cancellation )
+    /// <returns>The outcome (errors are logged).</returns>
+    public Task<PublishOutcome> PublishAsync( IActivityMonitor monitor, Roadmap.BuildSolution solution, bool packagesOnly, CancellationToken cancellation )
     {
         Throw.CheckArgument( solution.PublishableStatus is PublishableStatus.Build or PublishableStatus.PublishRequired );
         Throw.CheckState( "A successful build must have been done before.", !solution.MustBuild || solution.BuildInfo.BuildResult != null );
@@ -65,7 +69,7 @@ sealed class RoadmapPublisher : BasePublisher
         }
         // We have everything we need.
         var branch = _branches.FindRequired( monitor, version );
-        if( branch == null ) return Task.FromResult( false );
+        if( branch == null ) return Task.FromResult( PublishOutcome.Failed );
 
         bool isCI = version.IsCI;
         var repo = solution.Repo.GitRepository;
@@ -103,6 +107,12 @@ sealed class RoadmapPublisher : BasePublisher
                                  tag,
                                  fakeTagVersionToPush,
                                  content,
+                                 packagesOnly,
                                  cancellation );
     }
+
+    /// <summary>
+    /// Gets the names of the feeds that are closed: a push to them failed in this publication.
+    /// </summary>
+    public IReadOnlyList<string> ClosedFeeds => PackageSender.ClosedFeeds;
 }

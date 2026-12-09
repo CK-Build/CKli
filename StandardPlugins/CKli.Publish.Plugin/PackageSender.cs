@@ -14,8 +14,35 @@ using System.Threading.Tasks;
 namespace CKli.Publish.Plugin;
 
 /// <summary>
+/// The outcome of a <see cref="PackageSender.SendAsync"/>.
+/// </summary>
+enum SendResult
+{
+    /// <summary>
+    /// The packages are on every feed that accepts their version.
+    /// </summary>
+    Sent,
+
+    /// <summary>
+    /// The packages are on the open feeds only: at least one feed that accepts their version is closed (its push
+    /// failed in this run, for these packages or for previous ones).
+    /// </summary>
+    MissingFeeds,
+
+    /// <summary>
+    /// Nothing could be pushed: no feed accepts the version or a feed's secret could not be resolved.
+    /// </summary>
+    Failed
+}
+
+/// <summary>
 /// Handles the push of NuGet packages to <see cref="NuGetFeed"/> defined
 /// by <see cref="ArtifactHandlerPlugin.GetConfiguredNuGetFeeds(IActivityMonitor, out ImmutableArray{NuGetFeed})"/>.
+/// <para>
+/// A feed whose push fails is closed for the lifetime of this sender (a publication): a quota, an invalid key or an
+/// outage applies to every package, so nothing more is pushed to it, while the other feeds go on. Since a closed feed
+/// stays closed, the packages of a repository are on a feed only if the ones of its upstreams are there too.
+/// </para>
 /// </summary>
 sealed class PackageSender
 {
@@ -28,6 +55,8 @@ sealed class PackageSender
     readonly NuGetFeedClient[] _clients;
     // There can be one Sender per existing branch and its CI.
     readonly Sender[] _senders;
+    // The names of the feeds whose push failed: nothing more is pushed to them (guarded by _lock).
+    readonly List<string> _closedFeeds;
 
     PackageSender( ImmutableArray<NuGetFeed> feeds, ArtifactHandlerPlugin artifactHandler, BranchModelPlugin branchModel, ISecretsStore secretsStore )
     {
@@ -38,6 +67,33 @@ sealed class PackageSender
         _clients = new NuGetFeedClient[_feeds.Length];
         _senders = new Sender[2 * _branches.Branches.Length];
         _lock = new Lock();
+        _closedFeeds = new List<string>();
+    }
+
+    /// <summary>
+    /// Gets the names of the feeds that are closed: a push to them failed, nothing more is pushed to them.
+    /// </summary>
+    public IReadOnlyList<string> ClosedFeeds
+    {
+        get
+        {
+            lock( _lock ) return _closedFeeds.ToArray();
+        }
+    }
+
+    bool IsClosed( NuGetFeed feed )
+    {
+        lock( _lock ) return _closedFeeds.Contains( feed.Name );
+    }
+
+    void Close( IActivityMonitor monitor, NuGetFeed feed )
+    {
+        lock( _lock )
+        {
+            if( _closedFeeds.Contains( feed.Name ) ) return;
+            _closedFeeds.Add( feed.Name );
+        }
+        monitor.Error( $"Failed to push packages to feed '{feed.Name}': nothing more is pushed to it, the other feeds go on." );
     }
 
     /// <summary>
@@ -71,13 +127,13 @@ sealed class PackageSender
     /// <param name="version">The version of the packages.</param>
     /// <param name="packageNames">The NuGet package names.</param>
     /// <param name="cancel">Cancellation token.</param>
-    /// <returns>True on success, false on error.</returns>
-    public Task<bool> SendAsync( IActivityMonitor monitor, SVersion version, ImmutableArray<string> packageNames, CancellationToken cancel )
+    /// <returns>Whether the packages are on every feed, on the open ones only, or nowhere (error).</returns>
+    public Task<SendResult> SendAsync( IActivityMonitor monitor, SVersion version, ImmutableArray<string> packageNames, CancellationToken cancel )
     {
         var b = _branches.FindRequired( monitor, version );
-        if( b == null ) return Task.FromResult( false );
+        if( b == null ) return Task.FromResult( SendResult.Failed );
         var s = EnsureSender( monitor, b, version.IsCI );
-        if( s == null ) return Task.FromResult( false );
+        if( s == null ) return Task.FromResult( SendResult.Failed );
         return s.SendAsync( monitor, version, packageNames, cancel );
     }
 
@@ -103,7 +159,7 @@ sealed class PackageSender
             {
                 if( sender == null )
                 {
-                    var clients = new List<NuGetFeedClient>();
+                    var clients = new List<(NuGetFeed, NuGetFeedClient)>();
                     foreach( var f in _feeds.Where( f => f.CanPush( branch.VersionKind, isCI ) ) )
                     {
                         // A null client is a secret that could not be resolved: CreatePushClient has said so.
@@ -112,7 +168,7 @@ sealed class PackageSender
                         {
                             return null;
                         }
-                        clients.Add( client );
+                        clients.Add( (f, client) );
                     }
                     if( clients.Count == 0 )
                     {
@@ -127,7 +183,7 @@ sealed class PackageSender
                                         """ );
                         return null;
                     }
-                    sender = new Sender( _artifactHandler, clients );
+                    sender = new Sender( this, clients );
                 }
             }
         }
@@ -157,31 +213,38 @@ sealed class PackageSender
     /// </summary>
     sealed class Sender
     {
-        readonly ArtifactHandlerPlugin _artifactHandler;
-        readonly List<NuGetFeedClient> _clients;
+        readonly PackageSender _owner;
+        readonly List<(NuGetFeed Feed, NuGetFeedClient Client)> _clients;
 
-        public Sender( ArtifactHandlerPlugin artifactHandler, List<NuGetFeedClient> clients )
+        public Sender( PackageSender owner, List<(NuGetFeed, NuGetFeedClient)> clients )
         {
-            _artifactHandler = artifactHandler;
+            _owner = owner;
             _clients = clients;
         }
 
-        public async Task<bool> SendAsync( IActivityMonitor monitor, SVersion version, ImmutableArray<string> packageNames, CancellationToken cancel )
+        public async Task<SendResult> SendAsync( IActivityMonitor monitor, SVersion version, ImmutableArray<string> packageNames, CancellationToken cancel )
         {
-            var fileNames = packageNames.Select( p => _artifactHandler.LocalNuGetPath.AppendPart( $"{p}.{version}.nupkg" ) ).ToArray();
-            using( monitor.OpenInfo( $"Pushing {fileNames.Length} packages to {_clients.Count} feeds." ) )
+            var fileNames = packageNames.Select( p => _owner._artifactHandler.LocalNuGetPath.AppendPart( $"{p}.{version}.nupkg" ).Path ).ToArray();
+            var open = _clients.Where( c => !_owner.IsClosed( c.Feed ) ).ToArray();
+            using( monitor.OpenInfo( $"Pushing {fileNames.Length} packages to {open.Length} feeds." ) )
             {
-                // Parallel only by client.
-                var allTasks = _clients.Select( c => c.PushAsync( monitor.ParallelLogger, fileNames.Select( p => p.Path ), skipDuplicate: true, cancel ) ).ToArray();
-                var results = await Task.WhenAll( allTasks ).ConfigureAwait( false );
-
-                // Generic parallel error handling.
-                var failed = results.Count( success => !success );
-                if( failed > 0 )
+                if( open.Length < _clients.Count )
                 {
-                    monitor.Error( $"{failed} errors out of {results.Length} ." );
+                    monitor.Info( $"Closed feed(s) skipped: '{_clients.Where( c => !open.Contains( c ) ).Select( c => c.Feed.Name ).Concatenate( "', '" )}'." );
                 }
-                return failed == 0;
+                // Parallel only by client.
+                var allTasks = open.Select( c => c.Client.PushAsync( monitor.ParallelLogger, fileNames, skipDuplicate: true, cancel ) ).ToArray();
+                var results = await Task.WhenAll( allTasks ).ConfigureAwait( false );
+                bool allSent = open.Length == _clients.Count;
+                for( int i = 0; i < results.Length; ++i )
+                {
+                    if( !results[i] )
+                    {
+                        _owner.Close( monitor, open[i].Feed );
+                        allSent = false;
+                    }
+                }
+                return allSent ? SendResult.Sent : SendResult.MissingFeeds;
             }
         }
 
