@@ -146,14 +146,16 @@ public sealed class PublishPlugin : PrimaryPluginBase
                 return false;
             }
             monitor.Info( $"Adding '{IndexMergeAttributeLine}' to '{path}'." );
-            if( content.Length > 0 && !content.EndsWith( '\n' ) ) content += "\r\n";
+            // The file keeps its newline, a new file has the one of the platform.
+            var newLine = XmlHelper.ReadNewLine( path ) ?? Environment.NewLine;
+            if( content.Length > 0 && !content.EndsWith( '\n' ) ) content += newLine;
             content += $"""
 
                 # The Published index is derived from the profile files: a merge keeps the lines of both sides
                 # and the Publish plugin rebuilds it.
                 {IndexMergeAttributeLine}
 
-                """.ReplaceLineEndings( "\r\n" );
+                """.ReplaceLineEndings( newLine );
             File.WriteAllText( path, content );
             return true;
         }
