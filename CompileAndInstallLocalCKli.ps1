@@ -81,7 +81,7 @@ function Set-PackageVersion
 
         $updated = $content.Remove( $m.Groups[2].Index, $current.Length ).Insert( $m.Groups[2].Index, $Version )
 
-        # UTF8Encoding($false) => no BOM. Newlines are untouched: the CRLF of the file is preserved.
+        # UTF8Encoding($false) => no BOM. Newlines are untouched: the file keeps its line endings.
         [System.IO.File]::WriteAllText( $ProjectPath, $updated, (New-Object System.Text.UTF8Encoding $false) )
     }
 }
