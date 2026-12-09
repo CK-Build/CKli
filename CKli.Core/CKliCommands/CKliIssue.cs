@@ -21,7 +21,8 @@ public sealed class CKliIssue : Command
                 options: [],
                 [
                     (["--all"], "Consider all the Repos of the current World (even if current path is in a Repo)."),
-                    (["--fix"], "Fix all the issues found.")
+                    (["--fix"], "Fix all the issues found."),
+                    ([JsonScreen.FlagName], JsonScreen.FlagDescription)
                 ] )
     {
     }
@@ -42,7 +43,8 @@ public sealed class CKliIssue : Command
     {
         bool all = cmdLine.EatFlag( "--all" );
         bool fix = cmdLine.EatFlag( "--fix" );
-        if( !cmdLine.Close( monitor ) )
+        bool json = cmdLine.EatFlag( JsonScreen.FlagName );
+        if( !cmdLine.Close( monitor ) || !context.CheckJsonFlag( monitor, json, out _ ) )
         {
             return ValueTask.FromResult( false );
         }
@@ -80,7 +82,7 @@ public sealed class CKliIssue : Command
             }
             if( repos != null 
                 && world.Events.SafeRaiseEvent( monitor, new IssueEventArgs( monitor, context, world, repos, issues ) )
-                && await world.HandleIssuesAsync( monitor, context, issues, displayIssues: !fix, fix, scopeAlive ).ConfigureAwait( false ) )
+                && await world.HandleIssuesAsync( monitor, context, issues, displayIssues: !fix, fix, scopeAlive, setJsonData: true ).ConfigureAwait( false ) )
             {
                 // On success, saves the World's DefinitionFile if it's dirty.
                 return stack.Close( monitor );

@@ -27,6 +27,7 @@ public sealed class CommandLineArguments
     readonly bool _hasVersion;
     readonly string? _explicitPath;
     readonly string? _ckliScreen;
+    readonly bool _hasJson;
     readonly bool _hasInteractive;
     readonly bool _expectCommand;
     string? _initialAsStringArguments;
@@ -128,6 +129,10 @@ public sealed class CommandLineArguments
         _hasCKliDebug = EatFlag( "--ckli-debug" );
         _ckliScreen = EatSingleOption( "--ckli-screen" );
         _expectCommand = _args.Count > 0;
+        // The "--json" flag is a flag of the commands that support it: it is not eaten here. It is only detected
+        // so that the JsonScreen can be selected before anything is displayed. "ckli exec" gives its whole
+        // command line to the process it runs: "--json" is then an argument of that process.
+        _hasJson = _args.Contains( JsonScreen.FlagName ) && _args[0] != "exec";
 
         static string? StartsWithPath( ref Span<string> args )
         {
@@ -201,6 +206,14 @@ public sealed class CommandLineArguments
     /// <see cref="ExplicitPathOption"/> and <see cref="HasInteractiveArgument"/>.
     /// </summary>
     public bool ExpectCommand => _expectCommand;
+
+    /// <summary>
+    /// Gets whether the "--json" flag appears in the command line (unless the command is "exec").
+    /// <para>
+    /// This flag is not eaten: it is a flag of the commands that support it (see <see cref="JsonScreen"/>).
+    /// </para>
+    /// </summary>
+    public bool HasJsonFlag => _hasJson;
 
     /// <summary>
     /// Gets the "--ckli-screen" option if any.

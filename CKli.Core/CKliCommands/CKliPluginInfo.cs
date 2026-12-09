@@ -17,7 +17,8 @@ public sealed class CKliPluginInfo : Command
                 arguments: [],
                 options: [],
                 flags: [
-                    (["--skip-pull-stack"], "Don't update the stack repository.")
+                    (["--skip-pull-stack"], "Don't update the stack repository."),
+                    ([JsonScreen.FlagName], JsonScreen.FlagDescription)
                     ] )
     {
     }
@@ -29,7 +30,9 @@ public sealed class CKliPluginInfo : Command
                                                                     CancellationToken scopeAlive )
     {
         bool skipPullStack = cmdLine.EatFlag( "--skip-pull-stack" );
+        bool json = cmdLine.EatFlag( JsonScreen.FlagName );
         return ValueTask.FromResult( cmdLine.Close( monitor )
+                                     && context.CheckJsonFlag( monitor, json, out _ )
                                      && PluginInfo( monitor, this, context, skipPullStack, scopeAlive ) );
     }
 

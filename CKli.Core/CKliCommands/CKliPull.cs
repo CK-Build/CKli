@@ -32,6 +32,7 @@ sealed class CKliPull : Command
                     (["--continue-on-error"], "Continues even on error. By default the first error stops the operation."),
                     (["--dry-run", "-d"], "Fetches and displays what the merges would do: nothing is merged."),
                     (["--max-dop"], "Limits the parallelism when pulling the repositories."),
+                    ([JsonScreen.FlagName], JsonScreen.FlagDescription)
              ],
                 summary: "Pulls the Stack repository and all Repo's local branches that track a remote branch." )
     {
@@ -47,13 +48,15 @@ sealed class CKliPull : Command
         bool withTags = cmdLine.EatFlag( "--with-tags" );
         bool continueOnError = cmdLine.EatFlag( "--continue-on-error" );
         bool dryRun = cmdLine.EatFlag( "--dry-run", "-d" );
+        bool json = cmdLine.EatFlag( JsonScreen.FlagName );
         if( !PluginBase.ParseInteger( monitor,
                               "--max-dop",
                               cmdLine.EatSingleOption( "--max-dop" ),
                               out int maxDop,
                               defaultValue: 0,
                               minValue: 1 )
-            || !cmdLine.Close( monitor ) )
+            || !cmdLine.Close( monitor )
+            || !context.CheckJsonFlag( monitor, json, out _ ) )
         {
             return ValueTask.FromResult( false );
         }
@@ -87,7 +90,7 @@ sealed class CKliPull : Command
                             : world.GetAllDefinedRepo( monitor, context.CurrentDirectory );
                 if( repos == null ) return false;
 
-                bool success = await DoPullAsync( monitor, world, context.Screen, repos, withTags, maxDop, continueOnError, branch, dryRun, scopeAlive )
+                bool success = await DoPullAsync( monitor, world, context.Screen, repos, withTags, maxDop, continueOnError, branch, dryRun, setJsonData: true, scopeAlive )
                                         .ConfigureAwait( false );
                 // Save a dirty World's DefinitionFile ony if no unhandled exception is thrown.
                 return stack.Close( monitor ) && success;
@@ -123,6 +126,11 @@ sealed class CKliPull : Command
     /// </param>
     /// <param name="branch">The branch that the person works on: a merge that conflicts there is left in progress.</param>
     /// <param name="dryRun">True to only fetch and display what the merges would do.</param>
+    /// <param name="setJsonData">
+    /// True when this is the pull of "ckli pull" or "ckli push": with a <see cref="JsonScreen"/>, the outcome is the "data" of
+    /// the command. False for the pull that another command does first (<see cref="World.PullAsync"/>): the outcome is
+    /// displayed (a JsonScreen collects it in its "display").
+    /// </param>
     /// <param name="cancellation">The cancellation token.</param>
     /// <returns>True on success, false on error or when a merge conflicts.</returns>
     internal static async Task<bool> DoPullAsync( IActivityMonitor monitor,
@@ -134,6 +142,7 @@ sealed class CKliPull : Command
                                                   bool continueOnError,
                                                   string? branch,
                                                   bool dryRun,
+                                                  bool setJsonData,
                                                   CancellationToken cancellation )
     {
         var conflicting = new ConcurrentQueue<(Repo Repo, Branch Branch)>();
@@ -162,14 +171,28 @@ sealed class CKliPull : Command
                 }
             }
         }
-        if( outcomes != null )
+        if( setJsonData && screen is JsonScreen json )
+        {
+            // "inProgress" and "notMerged" are the merges that would be left in progress or not merged by a dry run.
+            // "repos" is the status after the pull ("ckli push" replaces it with the status after the push).
+            json.SetData( "dryRun", dryRun );
+            if( outcomes != null ) json.SetData( "outcomes", PreparedMerge.ToJson( outcomes ) );
+            json.SetData( "inProgress", PreparedMerge.ToJson( prepared ) );
+            json.SetData( "notMerged", PreparedMerge.ToJson( notMerged ) );
+            json.SetData( "repos", Repo.ToJson( repos, refreshStatus: true ) );
+        }
+        else if( outcomes != null )
         {
             PreparedMerge.DisplayDryRun( screen, outcomes.ToList(), prepared, notMerged );
-            return success && prepared.Count == 0 && notMerged.Count == 0;
         }
-        PreparedMerge.Display( screen, prepared );
-        PreparedMerge.DisplayNotMerged( screen, notMerged );
-        return success;
+        else
+        {
+            PreparedMerge.Display( screen, prepared );
+            PreparedMerge.DisplayNotMerged( screen, notMerged );
+        }
+        return outcomes != null
+                ? success && prepared.Count == 0 && notMerged.Count == 0
+                : success;
     }
 
     // Fetches the repository and merges its tracked branches that don't conflict: the ones that do are queued.

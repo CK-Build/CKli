@@ -3,6 +3,8 @@ using CKli.Core;
 using System;
 using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace CKli.HotZone.Plugin;
 
@@ -82,6 +84,36 @@ public sealed partial class FixWorkflow
             rows.Add( r );
         }
         return header.AddBelow( new VerticalContent( s, rows.MoveToImmutable() ).TableLayout() );
+    }
+
+    /// <summary>
+    /// Returns the JSON counterpart of <see cref="ToRenderable(ScreenType, bool)"/>:
+    /// <code>
+    /// {
+    ///   "origin": "X-Core",
+    ///   "fixedVersion": "1.0.0",          // The version that is fixed (the origin's target version minus one patch).
+    ///   "targets": [ { "repo": "X-Core", "branch": "fix/v1.0", "toFixCommit": "sha", "toFixVersion": "1.0.0",
+    ///                  "targetVersion": "1.0.1", "rank": 0 } ]
+    /// }
+    /// </code>
+    /// </summary>
+    /// <returns>A new JSON object.</returns>
+    public JsonObject ToJson()
+    {
+        return new JsonObject
+        {
+            ["origin"] = OriginRepo.Repo.DisplayPath.Path,
+            ["fixedVersion"] = OriginRepo.ToFixVersion.ToString(),
+            ["targets"] = new JsonArray( _targets.Select( t => (JsonNode)new JsonObject
+            {
+                ["repo"] = t.Repo.DisplayPath.Path,
+                ["branch"] = t.BranchName,
+                ["toFixCommit"] = t.ToFixCommitSha,
+                ["toFixVersion"] = t.ToFixVersion.ToString(),
+                ["targetVersion"] = t.TargetVersion.ToString(),
+                ["rank"] = t.Rank
+            } ).ToArray() )
+        };
     }
 
     /// <summary>

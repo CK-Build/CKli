@@ -901,6 +901,31 @@ Ordering is `CommandNamespaceItem.PathComparer`: the path without its `*` marker
 The global options and flags are condensed to a single line in the collapsed help. `ckli --help --global` details them:
 `--help` may be followed by a trailing run of help modifiers, which is the only place `--global` is recognized.
 
+## The `--json` flag: `JsonScreen`
+
+The command line reference of the flag is [in the intrinsic commands' README](CKliCommands/README.md#the---json-flag).
+`JsonScreen` is the `IScreen` behind it: it renders nothing and builds a single document, `command`, `success`, `data`,
+`messages` (its `ScreenLog`) and `display` (the plain text of what is `Display`ed anyway).
+
+- **The CLI selects it before the command line is handled** (`CommandLineArguments.HasJsonFlag`, read by
+  `CKliRootEnv`'s screen creation): opening a World can compile its plugins, which displays. The flag is **not
+  eaten** there: it is a flag of each command that supports it, so that it appears in that command's help and that
+  any other command refuses it as an unexpected argument.
+- **A command declares and checks it**: `[Description( JsonScreen.FlagDescription )] bool json = false` for a plugin
+  command, `([JsonScreen.FlagName], JsonScreen.FlagDescription)` and `EatFlag( JsonScreen.FlagName )` for an
+  intrinsic one, then `CKliEnv.CheckJsonFlag( monitor, json, out var jsonScreen )`: the flag requires the
+  `JsonScreen` (a test sets it with `context.SetScreen( new JsonScreen() )` and reads `ToString()`).
+- **The code that displays tests `screen is JsonScreen`** and sets data instead (`SetData`, or `AppendData` for an
+  array that parallel operations fill: the screen is thread safe). This is how the roadmap, the build outcomes and the
+  publish verdict reach the document of `ckli build` without passing the flag down.
+- **Code shared with other commands sets data only for its own command**: `CKliPull.DoPullAsync` (`setJsonData`) is
+  also the pull that a publication does first (`World.PullAsync`), `World.HandleIssuesAsync` is also used by the
+  layout fix. Without the guard, their keys would leak into the document of the command that calls them.
+- **The JSON counterparts live next to the renderables**: `Repo.ToJson()` (the shared description of a repository,
+  its `name` is the `repo` identifier of every other object), `World.Issue.ToJson()`, `PreparedMerge.ToJson()`,
+  `GitTagInfo.ToJson()`, `JsonScreen.CreateMessage()` for collected logs and `JsonScreen.ToText()` for a renderable
+  that has no structured counterpart (an issue body).
+
 ## Plugin commands
 
 Commands are implemented by Plugins public methods decorated with a `[CommandPath( "..." )]` attribute. These methods must:

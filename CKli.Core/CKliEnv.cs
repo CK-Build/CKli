@@ -151,6 +151,28 @@ public sealed class CKliEnv
     }
 
     /// <summary>
+    /// Checks the "--json" flag of a command (see <see cref="JsonScreen"/>): when <paramref name="json"/> is true,
+    /// the <see cref="Screen"/> must be a <see cref="JsonScreen"/> (the CLI selects it when the command line
+    /// contains the flag, a test sets it with <see cref="SetScreen(IScreen)"/>).
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="json">The "--json" flag of the command.</param>
+    /// <param name="jsonScreen">The JSON screen when <paramref name="json"/> is true. Null otherwise.</param>
+    /// <returns>True on success, false when the screen is not a <see cref="JsonScreen"/>.</returns>
+    public bool CheckJsonFlag( IActivityMonitor monitor, bool json, out JsonScreen? jsonScreen )
+    {
+        jsonScreen = null;
+        if( !json ) return true;
+        jsonScreen = _screen as JsonScreen;
+        if( jsonScreen == null )
+        {
+            monitor.Error( $"The '{JsonScreen.FlagName}' flag requires the JSON screen (the current screen is a '{_screen.GetType().Name}')." );
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Gets the UTC start date and time of the current command handling.
     /// </summary>
     public DateTime StartCommandHandlingUtc => _startCommandHandlingLocalTime.UtcDateTime;

@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace CKli.BranchModel.Plugin;
 
@@ -16,6 +17,9 @@ public sealed partial class BranchModelPlugin
     /// <paramref name="versionResolver"/>): displays the opened branches of the World, the repositories where each of
     /// them has changes and, on the edge between a branch and its parent, what "ckli branch close" would merge into
     /// the parent (↖) and what "ckli branch sync" would merge into the branch (↘).
+    /// <para>
+    /// When the screen is a <see cref="JsonScreen"/>, the "branches" data is set instead (see <see cref="ToJson"/>).
+    /// </para>
     /// </summary>
     /// <param name="monitor">The monitor.</param>
     /// <param name="context">The minimal context.</param>
@@ -45,6 +49,13 @@ public sealed partial class BranchModelPlugin
         var reader = new SolutionReader( _shallowSolution );
         var resolvers = new ResolverCache( versionResolver );
 
+        if( context.Screen is JsonScreen json )
+        {
+            json.SetData( "world", World.Name.FullName );
+            json.SetData( "branches", ToJson( monitor, repos, infos, reader, resolvers, applyLink ) );
+            return reader.Success;
+        }
+
         // The branch model is World global: this displays the BranchNamespace, not the Git branches of the
         // repositories (that is what "ckli issue" reports).
         var screen = context.Screen;
@@ -60,8 +71,8 @@ public sealed partial class BranchModelPlugin
             {
                 // The edge between the branch and its parent, right above the branch: the close goes up into the
                 // parent, the synchronization comes down into the branch. They are aligned on the branch's name.
-                var close = GetMergeLine( s, "↖", infos, info => PredictClose( monitor, info, b, resolvers ) );
-                var sync = GetMergeLine( s, "↘", infos, info => PredictSynchronize( monitor, info, b, applyLink, resolvers ) );
+                var close = GetMergeLine( s, "↖", ComputeMerge( infos, info => PredictClose( monitor, info, b, resolvers ) ) );
+                var sync = GetMergeLine( s, "↘", ComputeMerge( infos, info => PredictSynchronize( monitor, info, b, applyLink, resolvers ) ) );
                 if( close != null ) rows.Add( close.Box( marginLeft: 2 * depth + 3 ) );
                 if( sync != null ) rows.Add( sync.Box( marginLeft: 2 * depth + 3 ) );
                 hasMerges |= close != null || sync != null;
@@ -71,7 +82,7 @@ public sealed partial class BranchModelPlugin
                         : s.Text( $"{b.LinkType.ToCodeString()} {b.Name}" )!;
             string summary = b.IsRoot
                                 ? Repositories( repos.Count )
-                                : GetChangeSummary( monitor, repos, infos, b, reader );
+                                : ComputeChangeSummary( monitor, repos, infos, b, reader ).ToString();
             rows.Add( label.Box( marginLeft: 2 * depth, marginRight: 2 ).AddRight( s.Text( summary, ConsoleColor.DarkGray ) ) );
         }
         // The ColumnDefinition headers are not implemented by the TableLayout: the header is its first row.
@@ -106,14 +117,67 @@ public sealed partial class BranchModelPlugin
         };
     }
 
+    // The JSON counterpart of the branch list: one object per opened branch, in display order.
+    // [ { "name": "stable", "parent": null, "depth": 0, "link": null, "repoCount": 3 },
+    //   { "name": "feature", "parent": "stable", "depth": 1, "link": "Full",
+    //     "changes": { "changed": [ "X-Core" ], "tips": [ "X-Core" ], "unchanged": 0, "weightRepoCount": 2, "weightProjectCount": 5 },
+    //     "close": { "fastForwards": 1, "merges": 0, "conflicts": [], "unknown": [] },    // Null when nothing to merge.
+    //     "sync": null } ]
+    JsonArray ToJson( IActivityMonitor monitor,
+                      IReadOnlyList<Repo> repos,
+                      BranchModelInfo[] infos,
+                      SolutionReader reader,
+                      ResolverCache resolvers,
+                      BranchLinkType applyLink )
+    {
+        var result = new JsonArray();
+        foreach( var (b, depth) in _namespace.GetDisplayBranches() )
+        {
+            var o = new JsonObject
+            {
+                ["name"] = b.Name,
+                ["parent"] = b.Parent?.Name,
+                ["depth"] = depth
+            };
+            if( b.IsRoot )
+            {
+                o["link"] = null;
+                o["repoCount"] = repos.Count;
+            }
+            else
+            {
+                o["link"] = b.LinkType.ToString();
+                o["changes"] = ComputeChangeSummary( monitor, repos, infos, b, reader ).ToJson();
+                o["close"] = ComputeMerge( infos, info => PredictClose( monitor, info, b, resolvers ) )?.ToJson();
+                o["sync"] = ComputeMerge( infos, info => PredictSynchronize( monitor, info, b, applyLink, resolvers ) )?.ToJson();
+            }
+            result.Add( o );
+        }
+        return result;
+    }
+
     static string Repositories( int count ) => count == 1 ? "1 repository" : $"{count} repositories";
 
     /// <summary>
-    /// Summarizes the outcomes of a merge across the repositories, prefixed by its <paramref name="arrow"/>: the number
-    /// of fast-forwards and merges, and the repositories where the merge conflicts or cannot be computed (the commit to
-    /// integrate cannot be found, for instance). Null when there is nothing to merge anywhere.
+    /// The outcomes of a merge across the repositories.
     /// </summary>
-    static IRenderable? GetMergeLine( ScreenType s, string arrow, BranchModelInfo[] infos, Func<BranchModelInfo, MergeOutcome?> predict )
+    sealed record MergeSummary( int FastForwards, int Merges, List<Repo> Conflicts, List<Repo> Unknowns )
+    {
+        public JsonObject ToJson() => new JsonObject
+        {
+            ["fastForwards"] = FastForwards,
+            ["merges"] = Merges,
+            ["conflicts"] = new JsonArray( Conflicts.Select( r => (JsonNode)r.DisplayPath.Path ).ToArray() ),
+            ["unknown"] = new JsonArray( Unknowns.Select( r => (JsonNode)r.DisplayPath.Path ).ToArray() )
+        };
+    }
+
+    /// <summary>
+    /// Computes the outcomes of a merge across the repositories: the number of fast-forwards and merges, and the
+    /// repositories where the merge conflicts or cannot be computed (the commit to integrate cannot be found, for
+    /// instance). Null when there is nothing to merge anywhere.
+    /// </summary>
+    static MergeSummary? ComputeMerge( BranchModelInfo[] infos, Func<BranchModelInfo, MergeOutcome?> predict )
     {
         int fastForwards = 0;
         int merges = 0;
@@ -129,10 +193,19 @@ public sealed partial class BranchModelPlugin
                 case MergeOutcome.Failed: unknowns.Add( info.Repo ); break;
             }
         }
-        if( fastForwards == 0 && merges == 0 && conflicts.Count == 0 && unknowns.Count == 0 )
-        {
-            return null;
-        }
+        return fastForwards == 0 && merges == 0 && conflicts.Count == 0 && unknowns.Count == 0
+                ? null
+                : new MergeSummary( fastForwards, merges, conflicts, unknowns );
+    }
+
+    /// <summary>
+    /// Summarizes the outcomes of a merge across the repositories (see <see cref="ComputeMerge"/>), prefixed by its
+    /// <paramref name="arrow"/>. Null when there is nothing to merge anywhere.
+    /// </summary>
+    static IRenderable? GetMergeLine( ScreenType s, string arrow, MergeSummary? merge )
+    {
+        if( merge == null ) return null;
+        var (fastForwards, merges, conflicts, unknowns) = merge;
         // The line is a FlowContent and NOT a HorizontalContent: the repositories of a list are cells, and a row
         // of N cells is a row of N columns that share the screen width. Past a dozen repositories nothing fits
         // and every name is wrapped inside the 10 columns of TextBlock.MinimalWidth. A flow breaks into lines
@@ -247,11 +320,42 @@ public sealed partial class BranchModelPlugin
     /// a repository where <paramref name="b"/> doesn't exist still links its upstreams to its downstreams.
     /// </para>
     /// </summary>
-    static string GetChangeSummary( IActivityMonitor monitor,
-                                     IReadOnlyList<Repo> repos,
-                                     BranchModelInfo[] infos,
-                                     BranchName b,
-                                     SolutionReader reader )
+    /// <summary>
+    /// The changes of a (non root) branch: the repositories with changes, the "tips" among them (the ones that have
+    /// no upstream with changes), the count of existing branches without changes and the weight (what a build of the
+    /// branch touches: the repositories with changes and all their downstreams, and their projects).
+    /// <see cref="ToString"/> is the "Repositories" column of the branch list.
+    /// </summary>
+    sealed record ChangeSummary( List<string> Changed, List<string> Tips, int Unchanged, int WeightRepoCount, int WeightProjectCount )
+    {
+        public override string ToString()
+        {
+            if( Changed.Count == 0 )
+            {
+                return Unchanged == 0 ? "No change." : $"No change, {Unchanged} unchanged.";
+            }
+            int others = Changed.Count - Tips.Count;
+            var summary = Tips.Concatenate( ", " );
+            if( others > 0 ) summary += $" and {others} other {(others == 1 ? "repository" : "repositories")}";
+            if( Unchanged > 0 ) summary += $", {Unchanged} unchanged";
+            return summary + $", weight: {Repositories( WeightRepoCount )}, {(WeightProjectCount == 1 ? "1 project" : $"{WeightProjectCount} projects")}.";
+        }
+
+        public JsonObject ToJson() => new JsonObject
+        {
+            ["changed"] = new JsonArray( Changed.Select( r => (JsonNode)r ).ToArray() ),
+            ["tips"] = new JsonArray( Tips.Select( r => (JsonNode)r ).ToArray() ),
+            ["unchanged"] = Unchanged,
+            ["weightRepoCount"] = WeightRepoCount,
+            ["weightProjectCount"] = WeightProjectCount
+        };
+    }
+
+    static ChangeSummary ComputeChangeSummary( IActivityMonitor monitor,
+                                               IReadOnlyList<Repo> repos,
+                                               BranchModelInfo[] infos,
+                                               BranchName b,
+                                               SolutionReader reader )
     {
         Throw.DebugAssert( !b.IsRoot );
         int count = repos.Count;
@@ -275,7 +379,7 @@ public sealed partial class BranchModelPlugin
         }
         if( !withChanges.Contains( true ) )
         {
-            return unchangedCount == 0 ? "No change." : $"No change, {unchangedCount} unchanged.";
+            return new ChangeSummary( [], [], unchangedCount, 0, 0 );
         }
         var producers = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
         for( int i = 0; i < count; i++ )
@@ -303,24 +407,21 @@ public sealed partial class BranchModelPlugin
                 }
             }
         }
+        var changed = new List<string>();
         var tips = new List<string>();
-        int others = 0;
         for( int i = 0; i < count; i++ )
         {
             if( !withChanges[i] ) continue;
+            changed.Add( repos[i].DisplayPath.Path );
             // The upstreams are transitive: a repository without changes in between still links them.
-            if( Reach( [i], upstreams, includeStart: false ).Any( u => withChanges[u] ) ) ++others;
-            else tips.Add( repos[i].DisplayPath.Path );
+            if( !Reach( [i], upstreams, includeStart: false ).Any( u => withChanges[u] ) ) tips.Add( repos[i].DisplayPath.Path );
         }
         // The weight is what a build of the branch touches: the repositories with changes and all their
         // downstreams (an unchanged one is updated with its upstream's new version).
         var weight = Reach( withChanges.Select( ( c, i ) => c ? i : -1 ).Where( i => i >= 0 ), downstreams, includeStart: true );
         int projectCount = weight.Sum( i => solutions[i]?.Projects.Count ?? 0 );
 
-        var summary = tips.Concatenate( ", " );
-        if( others > 0 ) summary += $" and {others} other {(others == 1 ? "repository" : "repositories")}";
-        if( unchangedCount > 0 ) summary += $", {unchangedCount} unchanged";
-        return summary + $", weight: {Repositories( weight.Count )}, {(projectCount == 1 ? "1 project" : $"{projectCount} projects")}.";
+        return new ChangeSummary( changed, tips, unchangedCount, weight.Count, projectCount );
 
         static HashSet<int> Reach( IEnumerable<int> starts, List<int>[] edges, bool includeStart )
         {

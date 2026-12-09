@@ -64,9 +64,18 @@ public class GitHubProviderTests
     {
         var p = GetGitHubCKliProvider();
 
-        var releases = await p.GetReleaseListAsync( TestHelper.Monitor, "CK-Build/CKli", 1, 100 );
-        releases.ShouldNotBeNull().ShouldNotBeEmpty();
-        var v = releases.Single( i => i.Version.ToString() == "0.10.3" );
+        // The releases are listed from the most recent one: the old 0.10.3 moves to the next pages as releases
+        // are published, the pages are read until it is found.
+        PublishedReleaseInfo? v = null;
+        for( int page = 1; v == null; ++page )
+        {
+            var releases = await p.GetReleaseListAsync( TestHelper.Monitor, "CK-Build/CKli", page, 100 );
+            releases.ShouldNotBeNull();
+            if( page == 1 ) releases.ShouldNotBeEmpty();
+            if( releases.Count == 0 ) break;
+            v = releases.SingleOrDefault( i => i.Version.ToString() == "0.10.3" );
+        }
+        v.ShouldNotBeNull();
         v.CreatedAt.ShouldBe( DateTime.Parse( "2026/06/29T09:11:04" ) );
         v.IsPublished.ShouldBeTrue();
         v.Assets.ShouldBeEmpty();

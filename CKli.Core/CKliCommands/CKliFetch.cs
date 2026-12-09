@@ -20,6 +20,7 @@ sealed class CKliFetch : Command
                     (["--all"], "Fetch from all the Repos of the current World (even if current path is in a Repo)."),
                     (["--with-tags"], "Fetch tags: locally modified tags are lost."),
                     (["--max-dop"], "Limits the parallelism when fetching the repositories."),
+                    ([JsonScreen.FlagName], JsonScreen.FlagDescription)
              ],
                 summary: "Fetches all branches (and optionally tags) from the remote(s)." )
     {
@@ -32,13 +33,15 @@ sealed class CKliFetch : Command
     {
         bool all = cmdLine.EatFlag( "--all" );
         bool withTags = cmdLine.EatFlag( "--with-tags" );
+        bool json = cmdLine.EatFlag( JsonScreen.FlagName );
         if( !PluginBase.ParseInteger( monitor,
                                       "--max-dop",
                                       cmdLine.EatSingleOption( "--max-dop" ),
                                       out int maxDop,
                                       defaultValue: 0,
                                       minValue: 1 )
-            || !cmdLine.Close( monitor ) )
+            || !cmdLine.Close( monitor )
+            || !context.CheckJsonFlag( monitor, json, out _ ) )
         {
             return ValueTask.FromResult( false );
         }
@@ -77,6 +80,11 @@ sealed class CKliFetch : Command
                                                          ParallelErrorBehavior.SoftStop,
                                                          scopeAlive )
                                          .ConfigureAwait( false );
+                // The status (the commits ahead and behind) after the fetch.
+                if( context.Screen is JsonScreen json )
+                {
+                    json.SetData( "repos", Repo.ToJson( repos, refreshStatus: true ) );
+                }
                 return stack.Close( monitor ) && success;
             }
         }
