@@ -132,11 +132,14 @@ public sealed partial class HotZonePlugin
         {
             f.Remove();
         }
+        // The solution keeps its newline (the one of its first line).
+        int firstNewLine = slnx.IndexOf( '\n' );
+        var newLine = firstNewLine < 0 ? Environment.NewLine : firstNewLine > 0 && slnx[firstNewLine - 1] == '\r' ? "\r\n" : "\n";
         var b = new StringBuilder();
-        using( var w = XmlWriter.Create( b, new XmlWriterSettings { OmitXmlDeclaration = true, Indent = true, NewLineChars = "\r\n" } ) )
+        using( var w = XmlWriter.Create( b, new XmlWriterSettings { OmitXmlDeclaration = true, Indent = true, NewLineChars = newLine } ) )
         {
             doc.Root.Save( w );
         }
-        return b.Append( "\r\n" ).ToString();
+        return b.Append( newLine ).ToString();
     }
 }
