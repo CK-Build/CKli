@@ -175,6 +175,28 @@ sealed partial class World
     }
 
     /// <summary>
+    /// Finds a repository of this <see cref="Layout"/> by its name (the last part of its path) or its url
+    /// (case insensitive). This doesn't load any <see cref="Repo"/>.
+    /// </summary>
+    /// <param name="nameOrUrl">The repository name or url.</param>
+    /// <param name="layout">The found layout.</param>
+    /// <returns>True if found, false otherwise.</returns>
+    public bool TryFindLayout( string nameOrUrl, out RepoLayout layout )
+    {
+        foreach( var l in _layout )
+        {
+            if( l.Path.LastPart.Equals( nameOrUrl, StringComparison.OrdinalIgnoreCase )
+                || nameOrUrl.Equals( l.Url.ToString(), StringComparison.OrdinalIgnoreCase ) )
+            {
+                layout = l;
+                return true;
+            }
+        }
+        layout = default;
+        return false;
+    }
+
+    /// <summary>
     /// Removes a repository.
     /// <para>
     /// This can be called only if <see cref="CanChangeLayout"/> is true otherwise an <see cref="InvalidOperationException"/> is thrown.
@@ -186,32 +208,29 @@ sealed partial class World
     public bool RemoveRepository( IActivityMonitor monitor, string nameOrUrl )
     {
         Throw.CheckState( CanChangeLayout );
-        foreach( var (url, _, path) in _layout )
+        if( TryFindLayout( nameOrUrl, out var found ) )
         {
-            if( path.LastPart.Equals( nameOrUrl, StringComparison.OrdinalIgnoreCase )
-                || nameOrUrl.Equals( url.ToString(), StringComparison.OrdinalIgnoreCase ) )
+            var (url, _, path) = found;
+            if( !_name.Stack.Commit( monitor, $"Before removing repository '{nameOrUrl}' from world '{_name.FullName}'." ) )
             {
-                if( !_name.Stack.Commit( monitor, $"Before removing repository '{nameOrUrl}' from world '{_name.FullName}'." ) )
+                return false;
+            }
+            using( monitor.OpenInfo( $"Removing '{path.LastPart}' ({url}) from world '{_name.FullName}'." ) )
+            {
+                if( !_definitionFile.RemoveRepository( monitor, url, removeEmptyFolder: true )
+                    || !FileHelper.DeleteFolder( monitor, path ) )
                 {
                     return false;
                 }
-                using( monitor.OpenInfo( $"Removing '{path.LastPart}' ({url}) from world '{_name.FullName}'." ) )
-                {
-                    if( !_definitionFile.RemoveRepository( monitor, url, removeEmptyFolder: true )
-                        || !FileHelper.DeleteFolder( monitor, path ) )
-                    {
-                        return false;
-                    }
-                }
-                if( _name.Stack.Commit( monitor, $"Removed repository '{path.LastPart}' ({url})." ) )
-                {
-                    _cachedRepositories.Clear();
-                    _ckliRepoIndex.Clear();
-                    FillCachedRepositories();
-                    return true;
-                }
-                return false;
             }
+            if( _name.Stack.Commit( monitor, $"Removed repository '{path.LastPart}' ({url})." ) )
+            {
+                _cachedRepositories.Clear();
+                _ckliRepoIndex.Clear();
+                FillCachedRepositories();
+                return true;
+            }
+            return false;
         }
         monitor.Warn( $"Repository '{nameOrUrl}' is not defined in world '{_name.FullName}'." );
         return true;

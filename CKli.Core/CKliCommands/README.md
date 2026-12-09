@@ -152,6 +152,29 @@ If anything fails after the remote repository has been created, CKli deletes it 
 
 This command is rejected in interactive mode.
 
+### `remote status --max-dop <n>`
+Displays the remote repositories of the Stack and of the current World as their hosting providers see them: whether
+they exist (`ok`, `missing`, or `unreachable` when the provider cannot be read), are archived, public or private,
+their default branch (`-` when the provider has no such notion) and their web url. The providers are queried in
+parallel (`--max-dop` limits it).
+
+A missing remote, an archived one (it is read-only: pushing to it fails) and an unreachable one are warnings. This
+is read-only: the command fails only when the World cannot be opened. The default branch is displayed, not
+checked: CKli.Core doesn't know the branch model.
+
+### `remote archive <url>` and `remote unarchive <name or url>`
+Archive (make read-only) or unarchive a remote repository through its hosting provider. Both are idempotent: a
+repository already in the requested state is a success.
+
+`remote archive` refuses a repository of the current World, designated by its name or its url (pushing to it would
+fail): `repo remove <name> --archive` removes it from the World and archives it. It also refuses the Stack
+repository. A repository that is no longer in the World is designated by its url.
+
+`remote unarchive` accepts a repository of the current World (to repair a mistaken archive) or any url.
+
+When the hosting provider cannot archive a repository (the file system one cannot), both only emit a warning.
+A missing remote repository is an error.
+
 ### `remote stack migrate <newUrl>`
 Moves the Stack repository to a new remote: creates the new remote repository if it doesn't exist yet,
 changes the `origin` url, pushes the Stack content and, on success, archives the previous repository.
@@ -318,6 +341,9 @@ This clones the repository in the current directory, updates the World's definit
 the Stack repository and creates a commit. To publish this addition, a `push` (typically
 with `--stack-only`) must be executed.
 
+An archived remote can be cloned but not pushed to: the repository is added with a warning that tells to
+`remote unarchive` it.
+
 ### `repo create <url> --allow-lts`
 Same as `repo add` but the remote repository doesn't exist yet: it is created first (the url must belong
 to a Git hosting provider that CKli can handle, and a write PAT is required), then cloned in the current
@@ -335,7 +361,7 @@ The new repository is created private or public according to the Stack: see
 As for `repo add`, `--allow-lts` is required when the current World is a LTS one, and a `push` (typically
 with `--stack-only`) publishes the addition.
 
-### `repo remove <name or url> --allow-lts`
+### `repo remove <name or url> --archive --allow-lts`
 Removes an existing Repo from the current world.
 
 If the current World is a LTS one (`CK@Net8`), `--allow-lts` must be specified because
@@ -344,6 +370,15 @@ it is weird to remove a Repo from a Long Term Support World.
 This deletes the local repository, updates the World's definition file in
 the Stack repository and creates a commit. To publish this removal, a `push` (typically
 with `--stack-only`) must be executed.
+
+Without `--archive`, the local clone is deleted without any check: its unpushed work is lost.
+
+With `--archive`, the remote repository is archived once the repository is removed from the World (see
+`remote archive`): an archived remote is read-only, so the clone must first have no unpushed work — no
+uncommitted change, no stash, and no local branch with commits that no remote-tracking branch contains (as of the
+last fetch). Otherwise the command fails before anything is removed. When the hosting provider cannot archive (the
+file system one cannot), this only emits a warning. When the archive itself fails, the removal stays done and the
+error gives the `remote archive <url>` to run.
 
 ### `layout fix --delete-aliens`
 Compares the local layout of folders and repositories with the World's definition file
