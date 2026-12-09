@@ -259,9 +259,20 @@ parallel publication keeps exactly that:
   screen: what the publisher would have displayed (warnings, errors, `ScreenType.ScreenTag` infos) is
   collected and relayed to the command's monitor when the publication ends, followed by
   *"Unable to publish 'X'."* on failure.
+- **A failing feed is not a failure of the publication order: the other feeds go on.** The `PackageSender`
+  closes a feed whose push fails (a quota, an invalid key and an outage apply to every package) and pushes
+  nothing more to it. The repository is then `PublishOutcome.PackagesOnly`: its packages are on the open feeds and
+  nothing of it is released (no version tag, branch or hosted release), so its version stays a `local/` one. It
+  doesn't close the start gate: its consumers are published the same way (their packages reach the open feeds,
+  where their upstreams are, and they are not released either, even the ones without packages). A closing error
+  names the closed feeds and these repositories: the next publication pushes the missing packages (a feed that
+  already has a package skips it) and releases them. A closed feed stays closed, so a feed never receives a
+  package whose upstreams it misses.
 
-`ParallelPublishTests` covers a diamond at `--max-dop` 1 and 4, and a failure (a non fast-forward branch push)
-that is compensated, skips its consumer and leaves its upstream published.
+`ParallelPublishTests` covers a diamond at `--max-dop` 1 and 4, a failure (a non fast-forward branch push)
+that is compensated, skips its consumer and leaves its upstream published, and a failing feed (the other feed
+receives the packages of a repository and of its consumer, nothing is released, and the next publication
+completes them).
 
 ### `PublishedProfileBuilder` — the publication gate
 
@@ -556,6 +567,10 @@ finalize the release, and finally `DestroyLocalRelease` to clean up `$Local` —
 `KeepLocalReleaseAfterPublish` is configured (see [Configuration](#configuration)). Every failure
 after the tag is pushed compensates: the draft release is deleted and the pushed tag removed.
 
+Its result is a `PublishOutcome`: `Published`, `Failed`, or `PackagesOnly` when the packages are on the open
+feeds only (a feed is closed, see [`PackageSender`](#packagesender--routing-packages-to-nuget-feeds)) or when the
+caller asks for it (an upstream is not released): the publication stops after the packages, before the tag.
+
 The three concrete publishers differ only in which Git branch they push, and how:
 
 | Publisher | Branch | Branch handling |
@@ -579,9 +594,12 @@ publishing also pushes whatever the Stack repository itself accumulated.
 should be pushed to, and does the pushing:
 
 ```csharp
-public Task<bool> SendAsync( IActivityMonitor monitor, SVersion version,
-                              ImmutableArray<string> packageNames, CancellationToken cancel );
+public Task<SendResult> SendAsync( IActivityMonitor monitor, SVersion version,
+                                   ImmutableArray<string> packageNames, CancellationToken cancel );
 ```
+
+`SendResult` is `Sent` (every feed that accepts the version has the packages), `MissingFeeds` (they are on the
+open feeds only) or `Failed` (no feed accepts the version, or a feed's secret could not be resolved).
 
 - `PackageSender.Create(monitor, artifactHandler, branchModel, secretsStore)` reads all feeds via
   `ArtifactHandlerPlugin.GetConfiguredNuGetFeeds`.
@@ -595,11 +613,12 @@ public Task<bool> SendAsync( IActivityMonitor monitor, SVersion version,
   not a silent no-op.
 - `Sender.SendAsync` resolves each package name to its local `.nupkg` path
   (`ArtifactHandlerPlugin.LocalNuGetPath / "{package}.{version}.nupkg"`) and pushes to every
-  matching client **in parallel** (`Task.WhenAll`), aggregating pass/fail.
-
-A second, independent `Sender.Create(monitor, versionKind, ciBuild, artifactHandler, secretsStore)`
-overload exists for building a one-off `Sender` without going through `PackageSender`/`BranchName`
-resolution; it is not called from anywhere else in this plugin.
+  matching client that is not closed **in parallel** (`Task.WhenAll`).
+- **A feed whose push fails is closed** for the lifetime of the `PackageSender` (one publication):
+  *"Failed to push packages to feed 'X': nothing more is pushed to it, the other feeds go on."*. The following
+  sends skip it and answer `MissingFeeds`; `ClosedFeeds` lists them. The publishers turn `MissingFeeds` into
+  `PublishOutcome.PackagesOnly` (see [The parallel publication](#the-parallel-publication-step-3)); the
+  `IndirectPublisher` and the `FixPublisher` keep failing on it.
 
 ### The feed clients
 

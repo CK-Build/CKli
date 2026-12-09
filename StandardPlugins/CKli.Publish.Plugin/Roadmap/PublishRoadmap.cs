@@ -148,6 +148,11 @@ sealed class PublishRoadmap
     // publication of its direct requirements (a requirement that is not published waits for its own ones, so the
     // wait is transitive), at most maxDop of them run at once and a failure closes the start gate.
     //
+    // A feed whose push fails is not such a failure: the PackageSender closes it and the other feeds go on. The
+    // repository is then "PackagesOnly": its packages are on the open feeds, nothing is released. Its consumers are
+    // published the same way (their packages reach the open feeds, where their upstreams are, and nothing of them is
+    // released): the next publication completes them all.
+    //
     // The start gate is never the cancellation given to the publisher: canceling a publication in its atomic phase
     // would skip its compensation (an OperationCanceledException bypasses the UnpublishTag), leaving a pushed tag
     // without release. The publications that are running when a failure occurs complete normally.
@@ -162,7 +167,7 @@ sealed class PublishRoadmap
         var pool = new ActivityMonitorAsyncPool( maxDop );
         var monitorLock = new Lock();
         using var startGate = CancellationTokenSource.CreateLinkedTokenSource( cancellation );
-        var tasks = new Task<bool>[solutions.Length];
+        var tasks = new Task<PublishOutcome>[solutions.Length];
         for( int i = 0; i < solutions.Length; ++i )
         {
             var s = solutions[i];
@@ -172,22 +177,36 @@ sealed class PublishRoadmap
             tasks[i] = Task.Run( () => PublishOneAsync( s, requirements ) );
         }
         var results = await Task.WhenAll( tasks ).ConfigureAwait( false );
-        return results.All( Util.FuncIdentity );
-
-        async Task<bool> PublishOneAsync( Roadmap.BuildSolution s, Task<bool>[] requirements )
+        var packagesOnly = solutions.Where( ( s, i ) => results[i] == PublishOutcome.PackagesOnly
+                                                      && s.PublishableStatus is (PublishableStatus.Build or PublishableStatus.PublishRequired) )
+                                    .Select( s => s.Repo.DisplayPath.Path )
+                                    .ToList();
+        if( packagesOnly.Count > 0 )
         {
-            bool upstreamsPublished = (await Task.WhenAll( requirements ).ConfigureAwait( false )).All( Util.FuncIdentity );
+            monitor.Error( $"""
+                The feed(s) '{publisher.ClosedFeeds.Concatenate( "', '" )}' failed and have been closed: {packagesOnly.Count} repositories have been pushed to the other feeds only and are not released:
+                '{packagesOnly.Concatenate( "', '" )}'.
+                Run the publication again: the packages that a feed already has are skipped.
+                """ );
+        }
+        return results.All( r => r == PublishOutcome.Published );
+
+        async Task<PublishOutcome> PublishOneAsync( Roadmap.BuildSolution s, Task<PublishOutcome>[] requirements )
+        {
+            var upstreams = await Task.WhenAll( requirements ).ConfigureAwait( false );
+            // The worst outcome of the upstreams (Published < PackagesOnly < Failed).
+            var upstreamOutcome = upstreams.Length == 0 ? PublishOutcome.Published : upstreams.Max();
             if( s.PublishableStatus is not (PublishableStatus.Build or PublishableStatus.PublishRequired) )
             {
-                return upstreamsPublished;
+                return upstreamOutcome;
             }
-            if( !upstreamsPublished )
+            if( upstreamOutcome == PublishOutcome.Failed )
             {
                 lock( monitorLock )
                 {
                     monitor.Warn( $"Publication of '{s.Repo.DisplayPath}' skipped: one of its upstream publications failed." );
                 }
-                return false;
+                return PublishOutcome.Failed;
             }
             using var m = await pool.GetAsync( startGate.Token ).ConfigureAwait( false );
             if( m == null )
@@ -198,37 +217,37 @@ sealed class PublishRoadmap
                                     ? $"Publication of '{s.Repo.DisplayPath}' canceled."
                                     : $"Publication of '{s.Repo.DisplayPath}' not started: a previous publication failed." );
                 }
-                return false;
+                return PublishOutcome.Failed;
             }
             var relay = new ScreenRelay();
-            bool success;
+            PublishOutcome outcome;
             m.Output.RegisterClient( relay );
             try
             {
-                success = await publisher.PublishAsync( m, s, cancellation ).ConfigureAwait( false );
+                outcome = await publisher.PublishAsync( m, s, packagesOnly: upstreamOutcome == PublishOutcome.PackagesOnly, cancellation ).ConfigureAwait( false );
             }
             catch( Exception ex )
             {
                 m.Error( $"While publishing '{s.Repo.DisplayPath}'.", ex );
-                success = false;
+                outcome = PublishOutcome.Failed;
             }
             finally
             {
                 m.Output.UnregisterClient( relay );
             }
-            if( !success )
+            if( outcome == PublishOutcome.Failed )
             {
                 startGate.Cancel();
             }
             lock( monitorLock )
             {
                 relay.RelayTo( monitor );
-                if( !success )
+                if( outcome == PublishOutcome.Failed )
                 {
                     monitor.Error( $"Unable to publish '{s.Repo.DisplayPath}'." );
                 }
             }
-            return success;
+            return outcome;
         }
     }
 

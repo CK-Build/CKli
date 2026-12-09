@@ -11,6 +11,29 @@ using LogLevel = CK.Core.LogLevel;
 namespace CKli.Publish.Plugin;
 
 /// <summary>
+/// The outcome of the publication of a repository's release.
+/// </summary>
+enum PublishOutcome
+{
+    /// <summary>
+    /// The packages are on every feed and the release is done: version tag, branch and hosted release.
+    /// </summary>
+    Published,
+
+    /// <summary>
+    /// The packages are on the open feeds only and nothing is released (no version tag, branch or hosted release):
+    /// a feed is closed (see <see cref="PackageSender"/>) or an upstream is not released either. The version remains
+    /// a "local/" one: the next publication pushes its packages again (the feeds that have them skip them).
+    /// </summary>
+    PackagesOnly,
+
+    /// <summary>
+    /// The publication failed.
+    /// </summary>
+    Failed
+}
+
+/// <summary>
 /// Shared publishing mechanics for a single <see cref="Repo"/>'s release: pushes the version tag
 /// (and an optional additional tag), the produced NuGet packages, creates and populates the hosted
 /// release, and pushes the target Git branch.
@@ -42,6 +65,11 @@ abstract class BasePublisher
     }
 
     /// <summary>
+    /// Gets the package sender (shared by the publishers of a publication).
+    /// </summary>
+    protected PackageSender PackageSender => _packageSender;
+
+    /// <summary>
     /// Publishes a single repository's release once the target branch (and its push ref specs) and
     /// any additional tag to push have been resolved by the concrete publisher.
     /// </summary>
@@ -61,19 +89,24 @@ abstract class BasePublisher
     /// <param name="tag">The tag that carries the version.</param>
     /// <param name="extraTagToPush">An optional additional tag that must also be pushed to the remote.</param>
     /// <param name="content">The content (packages and asset files) to publish.</param>
+    /// <param name="packagesOnly">
+    /// True to only push the packages (to the open feeds) and not release anything: an upstream of this release is
+    /// not released, so this one must not be either.
+    /// </param>
     /// <param name="cancel">Cancellation token.</param>
-    /// <returns>True on success, false on error (logged).</returns>
-    protected async Task<bool> PublishCoreAsync( IActivityMonitor monitor,
-                                                 Repo repo,
-                                                 string branchName,
-                                                 string? baseBranchName,
-                                                 ImmutableArray<string> pushRefSpecs,
-                                                 string? branchToRemove,
-                                                 SVersion version,
-                                                 Tag tag,
-                                                 Tag? extraTagToPush,
-                                                 BuildContentInfo content,
-                                                 CancellationToken cancel )
+    /// <returns>The outcome (errors are logged).</returns>
+    protected async Task<PublishOutcome> PublishCoreAsync( IActivityMonitor monitor,
+                                                           Repo repo,
+                                                           string branchName,
+                                                           string? baseBranchName,
+                                                           ImmutableArray<string> pushRefSpecs,
+                                                           string? branchToRemove,
+                                                           SVersion version,
+                                                           Tag tag,
+                                                           Tag? extraTagToPush,
+                                                           BuildContentInfo content,
+                                                           bool packagesOnly,
+                                                           CancellationToken cancel )
     {
         Throw.CheckArgument( branchToRemove == null || !branchToRemove.StartsWith( "refs/heads/", StringComparison.Ordinal ) );
 
@@ -82,30 +115,38 @@ abstract class BasePublisher
         if( !repo.GitRepository.RepositoryKey.TryGetHostingInfo( monitor, out var hostingProvider, out var hostedRepoPath ) )
         {
             monitor.Error( $"Unable to resolve Git hosting provider for '{repo.DisplayPath}' ({repo.OriginUrl})." );
-            return false;
+            return PublishOutcome.Failed;
         }
 
         if( !_artifactHandler.HasAllArtifacts( monitor, repo, version, content, out var assetsFolder ) )
         {
-            return false;
+            return PublishOutcome.Failed;
         }
 
         GitRepository r = repo.GitRepository;
         var branch = r.GetBranch( monitor, branchName, missingLocalAndRemote: LogLevel.Error );
         if( branch == null )
         {
-            return false;
+            return PublishOutcome.Failed;
         }
 
         if( content.Produced.Length > 0 )
         {
             using( monitor.OpenTrace( $"Pushing '{content.Produced.Concatenate( "', '" )}' packages." ) )
             {
-                if( !await _packageSender.SendAsync( monitor, version, content.Produced, cancel ).ConfigureAwait( false ) )
+                switch( await _packageSender.SendAsync( monitor, version, content.Produced, cancel ).ConfigureAwait( false ) )
                 {
-                    return false;
+                    case SendResult.Failed: return PublishOutcome.Failed;
+                    case SendResult.MissingFeeds: packagesOnly = true; break;
                 }
             }
+        }
+        // A release is never done when a feed misses its packages (or the ones of an upstream): the version stays
+        // a "local/" one, so that the next publication pushes them again.
+        if( packagesOnly )
+        {
+            monitor.Info( $"'{repo.DisplayPath}/{version}' is not released: its packages are only on the open feeds." );
+            return PublishOutcome.PackagesOnly;
         }
 
         // Enter the atomic phase: version tag (+ optional extra tag) -> push branch (with the deferred
@@ -129,7 +170,7 @@ abstract class BasePublisher
                                 : [tag.CanonicalName, extraTagToPush.CanonicalName];
         if( !r.PushTags( monitor, tagNames ) )
         {
-            return false;
+            return PublishOutcome.Failed;
         }
 
         if( baseBranchName != null )
@@ -153,7 +194,7 @@ abstract class BasePublisher
         {
             // Compensate! Tries to remove the pushed version tag.
             UnpublishTag( monitor, tag, r, isLocalVersion );
-            return false;
+            return PublishOutcome.Failed;
         }
         // 1 - Handle remote default branch (we want it to be the root "stable").
         // Once the branch is pushed, if it is the root one then ensures that it is the remote
@@ -221,21 +262,21 @@ abstract class BasePublisher
             // Compensate! Tries to remove the pushed version tag. The pushed branch is kept: the commit is
             // public since the tag has been pushed, unpushing the branch would gain nothing.
             UnpublishTag( monitor, tag, r, isLocalVersion );
-            return false;
+            return PublishOutcome.Failed;
         }
 
         if( !assetsFolder.IsEmptyPath && !await hostingProvider.AddReleaseAssetsAsync( monitor, hostedRepoPath, releaseId, assetsFolder, cancel ).ConfigureAwait( false ) )
         {
             // Compensate! Tries to remove the pushed version tag and deletes the draft release.
             await DeleteDraftAsync( monitor, tag, hostingProvider, hostedRepoPath, r, releaseId, isLocalVersion, cancel ).ConfigureAwait( false );
-            return false;
+            return PublishOutcome.Failed;
         }
 
         if( !await hostingProvider.FinalizeReleaseAsync( monitor, hostedRepoPath, releaseId, cancel ).ConfigureAwait( false ) )
         {
             // Compensate! Tries to remove the pushed version tag and deletes the draft release.
             await DeleteDraftAsync( monitor, tag, hostingProvider, hostedRepoPath, r, releaseId, isLocalVersion, cancel ).ConfigureAwait( false );
-            return false;
+            return PublishOutcome.Failed;
         }
 
         // Housekeeping: the local release is useless now that the packages are published, unless
@@ -247,7 +288,7 @@ abstract class BasePublisher
             _artifactHandler.DestroyLocalRelease( monitor, repo, version, content, removeFromNuGetGlobalCache: false );
         }
         monitor.Info( ScreenType.ScreenTag, $"Published {content.Produced.Length} packages of '{repo.DisplayPath}/{version}'." );
-        return true;
+        return PublishOutcome.Published;
     }
 
     static void UnpublishTag( IActivityMonitor monitor, Tag tag, GitRepository r, bool wasLocalVersion )

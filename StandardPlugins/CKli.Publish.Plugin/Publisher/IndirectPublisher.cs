@@ -39,25 +39,26 @@ sealed class IndirectPublisher : BasePublisher
     /// <param name="monitor">The monitor to use.</param>
     /// <param name="release">The release to publish.</param>
     /// <param name="cancellation">Cancellation token.</param>
-    /// <returns>True on success, false on error (logged).</returns>
-    public Task<bool> PublishAsync( IActivityMonitor monitor, RepoReleaseInfo release, CancellationToken cancellation )
+    /// <returns>True on success, false on error (logged): a feed that misses the packages is an error.</returns>
+    public async Task<bool> PublishAsync( IActivityMonitor monitor, RepoReleaseInfo release, CancellationToken cancellation )
     {
         Throw.CheckArgument( release.Version.IsLocal() );
 
         var branch = _branches.FindRequired( monitor, release.Version );
-        if( branch == null ) return Task.FromResult( false );
+        if( branch == null ) return false;
 
         bool isCI = release.Version.IsCI;
-        return PublishCoreAsync( monitor,
-                                 release.Repo,
-                                 isCI ? branch.DevName : branch.Name,
-                                 isCI ? branch.Name : null,
-                                 ImmutableArray<string>.Empty,
-                                 null,
-                                 release.Version,
-                                 release.TagCommit.Tag,
-                                 null,
-                                 release.Content,
-                                 cancellation );
+        return await PublishCoreAsync( monitor,
+                                       release.Repo,
+                                       isCI ? branch.DevName : branch.Name,
+                                       isCI ? branch.Name : null,
+                                       ImmutableArray<string>.Empty,
+                                       null,
+                                       release.Version,
+                                       release.TagCommit.Tag,
+                                       null,
+                                       release.Content,
+                                       packagesOnly: false,
+                                       cancellation ).ConfigureAwait( false ) == PublishOutcome.Published;
     }
 }
