@@ -22,7 +22,7 @@ public sealed partial class HotZonePlugin
     /// </summary>
     /// <param name="ProjectPath">The path of the ".csproj" file, relative to the repository root.</param>
     /// <param name="PackageId">The retired package.</param>
-    /// <param name="Version">Its greatest published stable version (the tombstone).</param>
+    /// <param name="Version">Its greatest published stable version, built from the tombstone.</param>
     public sealed record PublishedTombstone( NormalizedPath ProjectPath, string PackageId, SVersion Version );
 
     /// <summary>
@@ -47,36 +47,44 @@ public sealed partial class HotZonePlugin
                                                       INormalizedFileProvider files )
     {
         var result = new List<PublishedTombstone>();
-        // The packages of the published stable versions ("local/" and "building/" versions are not published).
-        var published = new Dictionary<string, SVersion>( StringComparer.OrdinalIgnoreCase );
-        foreach( var (v, _, c) in _versionTag.Get( monitor, repo ).AllVersions )
-        {
-            if( v.IsPrerelease || v.HasFakeMetadata || v.IsBuildingOrLocal() || c.BuildContentInfo == null ) continue;
-            foreach( var id in c.BuildContentInfo.Produced )
-            {
-                if( !published.TryGetValue( id, out var max ) || max < v ) published[id] = v;
-            }
-        }
-        if( published.Count == 0 ) return result;
+        // The published stable versions ("local/" and "building/" versions are not published), greatest first.
+        var stables = _versionTag.Get( monitor, repo ).AllVersions
+                                 .Where( x => !x.Version.IsPrerelease
+                                              && !x.Version.HasFakeMetadata
+                                              && !x.Version.IsBuildingOrLocal()
+                                              && x.Commit.BuildContentInfo != null )
+                                 .OrderByDescending( x => x.Version )
+                                 .ToList();
+        if( stables.Count == 0 ) return result;
         foreach( var p in projects )
         {
-            if( !published.TryGetValue( p.Name, out var version ) ) continue;
-            var f = files.GetFileInfo( p.Path );
-            if( f == null ) continue;
-            try
+            if( !IsTombstoneFile( monitor, repo, files, p.Path, p.Name ) ) continue;
+            // The stable versions that produced the package before its retirement are not its tombstone: it is
+            // published when the greatest stable version that produced the package was built from it.
+            var (v, _, c) = stables.FirstOrDefault( x => x.Commit.BuildContentInfo!.Produced.Contains( p.Name, StringComparer.OrdinalIgnoreCase ) );
+            if( v != null
+                && IsTombstoneFile( monitor, repo, _shallowSolution.GetFiles( c.Commit, useWorkingFolder: false ), p.Path, p.Name ) )
             {
-                using var s = f.CreateReadStream();
-                if( IsTombstone( XDocument.Load( s ), p.Name ) )
-                {
-                    result.Add( new PublishedTombstone( p.Path, p.Name, version ) );
-                }
-            }
-            catch( Exception ex )
-            {
-                monitor.Warn( $"Unable to read '{repo.DisplayPath}/{p.Path}'.", ex );
+                result.Add( new PublishedTombstone( p.Path, p.Name, v ) );
             }
         }
         return result;
+    }
+
+    static bool IsTombstoneFile( IActivityMonitor monitor, Repo repo, INormalizedFileProvider files, NormalizedPath path, string packageId )
+    {
+        var f = files.GetFileInfo( path );
+        if( f == null ) return false;
+        try
+        {
+            using var s = f.CreateReadStream();
+            return IsTombstone( XDocument.Load( s ), packageId );
+        }
+        catch( Exception ex )
+        {
+            monitor.Warn( $"Unable to read '{repo.DisplayPath}/{path}'.", ex );
+            return false;
+        }
     }
 
     // On the root branch, a tombstone whose stable version is published is removed: its folder is deleted and it
