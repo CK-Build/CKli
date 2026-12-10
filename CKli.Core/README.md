@@ -118,7 +118,7 @@ The file lists repositories, can organize them into folders and contains configu
     <VSSolution />
   </Plugins>
 
-  <Repository Url="https://github.com/CK-Build/CSemVer-Net" />
+  <Repository Url="https://github.com/CK-Build/CK-SVersion" />
   <Repository Url="https://github.com/CK-Build/SGV-Net" />
   <Folder Name="Cake">
     <Repository Url="https://github.com/CK-Build/CodeCake" />
