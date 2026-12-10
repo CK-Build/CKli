@@ -187,6 +187,7 @@ plugin adds its own, and its commands appear in `ckli --help` the same way.
 | **`layout`**<br/>`fix` `xif` | Reconciles the World definition file and the folders and repositories that are on the disk. | [intrinsic](CKli.Core/CKliCommands/README.md#layout-fix---delete-aliens) |
 | **`log`** | Opens the log file of the last run. | [intrinsic](CKli.Core/CKliCommands/README.md#log---folder) |
 | **`maintenance`**<br/>`migrate` `rebuild` | Rebuilds versions that have already been released. One-off conversions of repositories created under older CKli conventions. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#a-note-on-rebuildoldasyncrebuildversionasync) and [`Migration`](StandardPlugins/CKli.Migration.Plugin/README.md#command) |
+| **`package`**<br/>`deprecate` | Deprecates a package in every published version that produced it. | [`VersionTag`](StandardPlugins/CKli.VersionTag.Plugin/README.md#commands) |
 | **`plugin`**<br/>`add` `compile` `create` `disable` `enable` `info` `remove` `set` `unset` | Manages the plugins of the current World. | [intrinsic](CKli.Core/CKliCommands/README.md#plugin-commands-info-set-unset-create-add-remove-enable) |
 | **`project`**<br/>`move`, `retire` | Moves projects inside a repository or across repositories, retires packages (tombstones). | [`HotZone`](StandardPlugins/CKli.HotZone.Plugin/README.md#how-project-move) |
 | **`publish`** | Build-Test-Package and publish all the artifacts. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) and [`Publish`](StandardPlugins/CKli.Publish.Plugin/README.md) |
