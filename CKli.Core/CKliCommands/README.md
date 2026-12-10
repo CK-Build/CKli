@@ -384,9 +384,10 @@ with `--stack-only`) must be executed.
 
 **The plugins check first that the repository can leave the World** (the `WorldEvents.RepoRemoving` event, raised
 with the loaded Repo before anything is changed). With the Standard Plugins, a repository whose published versions are
-still alive is refused: they may need a fix, that can't be done once the repository has left the World. The alive
-versions are listed with what to do: deprecate them (`version deprecate`), and when the current version is one of
-them, retire the projects and publish the tombstones first (see the HotZone plugin's
+still alive is refused: they may need a fix, that can't be done once the repository has left the World. A version is
+alive until every package it produced is dead (deprecated and expired). The alive versions are listed with what to do:
+deprecate them (`package deprecate`, `version deprecate`) and wait for the expirations, and when the current version
+produced real packages, retire the projects and publish the tombstones first (see the HotZone plugin's
 [`project retire`](../../StandardPlugins/CKli.HotZone.Plugin/README.md#how-project-retire)).
 `--allow-alive-versions` removes the repository anyway: the alive versions are only a warning.
 A repository that is not cloned is cloned back to be checked; with `--allow-alive-versions`, it is removed without
