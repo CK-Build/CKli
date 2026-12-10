@@ -320,6 +320,15 @@ public sealed partial class VersionTagPlugin
             {
                 success = false;
             }
+            // An immediate deprecation is cleaned now (the profiles have been handled by the event).
+            if( success && firstEntry.HasExpired )
+            {
+                success = await CleanupAsync( monitor,
+                                              context,
+                                              deprecated.Select( d => d.Release.TagCommit ).Distinct(),
+                                              dryRun: false,
+                                              raiseEvent: false ).ConfigureAwait( false );
+            }
         }
         return success;
     }
@@ -414,11 +423,12 @@ public sealed partial class VersionTagPlugin
         // A release whose base is a "+fake" is published under its "--ci.0" name only.
         var name = existing.DeprecatedTag?.FriendlyName
                    ?? (existing.IsFakeVersion ? $"v{existing.CI0Version}+deprecated" : $"v{existing.Version}+deprecated");
-        repo.GitRepository.Repository.Tags.Add( name,
-                                                existing.Commit,
-                                                repo.GitRepository.Committer,
-                                                info.ToString(),
-                                                allowOverwrite: true );
+        var tag = repo.GitRepository.Repository.Tags.Add( name,
+                                                          existing.Commit,
+                                                          repo.GitRepository.Committer,
+                                                          info.ToString(),
+                                                          allowOverwrite: true );
+        existing.UpdateDeprecation( tag, info );
         if( !repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$"+refs/tags/{name}"] ) )
         {
             return false;

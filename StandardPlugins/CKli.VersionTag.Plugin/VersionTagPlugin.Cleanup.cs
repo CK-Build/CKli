@@ -1,0 +1,180 @@
+using CK.Core;
+using CKli.ArtifactHandler.Plugin;
+using CKli.Core;
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace CKli.VersionTag.Plugin;
+
+public sealed partial class VersionTagPlugin
+{
+    /// <summary>
+    /// Cleans the expired deprecations of the World.
+    /// </summary>
+    [Description( """
+        Cleans the expired deprecations of the World: their packages are deleted from the World's NuGet feeds (the ones that
+        could have received them) and from the NuGet global cache; when the whole release has expired, its local artifacts
+        and its release on the Git provider are deleted too. The "+deprecated" tag then records the cleanup ("Cleaned:"):
+        the packages are dead. A failure leaves the deprecation expiring: run the command again.
+        """ )]
+    [CommandPath( "version cleanup" )]
+    public async Task<bool> VersionCleanup( IActivityMonitor monitor,
+                                            CKliEnv context,
+                                            [Description( "Displays what would be cleaned without doing it." )]
+                                            bool dryRun = false )
+    {
+        if( !TryGetAllWithoutIssue( monitor, out var allInfos ) )
+        {
+            return false;
+        }
+        var releases = allInfos.SelectMany( i => i.AllTagCommits )
+                               .Where( tc => tc.DeprecatedInfo != null && tc.DeprecatedInfo.Entries.Any( e => e.IsExpiring ) );
+        return await CleanupAsync( monitor, context, releases, dryRun, raiseEvent: true ).ConfigureAwait( false );
+    }
+
+    /// <summary>
+    /// Cleans the expiring entries of the releases. Idempotent: a release that fails to be cleaned stays expiring.
+    /// </summary>
+    async Task<bool> CleanupAsync( IActivityMonitor monitor,
+                                   CKliEnv context,
+                                   IEnumerable<TagCommit> releases,
+                                   bool dryRun,
+                                   bool raiseEvent )
+    {
+        var todo = releases.Where( tc => tc.DeprecatedInfo != null && tc.DeprecatedInfo.Entries.Any( e => e.IsExpiring ) ).ToList();
+        if( todo.Count == 0 )
+        {
+            monitor.Info( ScreenType.ScreenTag, "No expired deprecation to clean." );
+            return true;
+        }
+        if( !_artifactHandlerPlugin.GetConfiguredNuGetFeeds( monitor, out var feeds ) )
+        {
+            return false;
+        }
+        var clients = new Dictionary<NuGetFeed, NuGetFeedClient?>();
+        var today = DateOnly.FromDateTime( DateTime.UtcNow );
+        var cleaned = new List<TagCommit>();
+        bool success = true;
+        foreach( var tc in todo )
+        {
+            var info = tc.DeprecatedInfo!;
+            var repo = tc.Repo;
+            // The published names of the release: a "+fake" base is published under its "--ci.0" name only.
+            var names = new List<SVersion>();
+            if( !tc.IsFakeVersion ) names.Add( tc.Version.SetBuildMetaData( null ) );
+            if( tc.CI0Version != null ) names.Add( tc.CI0Version );
+            var packages = info.ContentInfo.Produced.Where( id => info.IsExpiring( id ) ).ToList();
+            // The regular tags are removed (and the local artifacts and the provider release deleted) once the
+            // whole release has expired.
+            bool wholeRelease = info.HasExpired;
+            var what = $"'{repo.DisplayPath}/v{names[0]}'";
+            if( dryRun )
+            {
+                monitor.Info( ScreenType.ScreenTag, $"""
+                    Would clean {what}: {packages.Concatenate()}{(wholeRelease ? " (the whole release)" : "")}.
+                    """ );
+                continue;
+            }
+            using var _ = monitor.OpenInfo( $"Cleaning {what}: {packages.Concatenate()}." );
+            bool ok = true;
+            var kept = new List<string>();
+            foreach( var f in feeds )
+            {
+                var forFeed = names.Where( v => f.CanPush( v.VersionKind, v.IsCI ) ).ToList();
+                if( forFeed.Count == 0 ) continue;
+                if( !clients.TryGetValue( f, out var client ) )
+                {
+                    clients[f] = client = f.CreatePushClient( monitor, context.SecretsStore );
+                }
+                if( client == null )
+                {
+                    monitor.Error( $"Unable to delete from feed '{f.Name}': its credentials can't be resolved." );
+                    ok = false;
+                    continue;
+                }
+                foreach( var id in packages )
+                {
+                    foreach( var v in forFeed )
+                    {
+                        ok &= await client.DeleteAsync( monitor, id, v ).ConfigureAwait( false );
+                    }
+                }
+            }
+            foreach( var id in packages )
+            {
+                foreach( var v in names ) ok &= NuGetHelper.Cache.RemovePackage( monitor, id, v );
+            }
+            if( wholeRelease )
+            {
+                foreach( var v in names )
+                {
+                    ok &= _artifactHandlerPlugin.DestroyLocalRelease( monitor, repo, v, info.ContentInfo, removeFromNuGetGlobalCache: false );
+                    if( !await DeleteProviderReleaseAsync( monitor, repo, v ).ConfigureAwait( false ) )
+                    {
+                        kept.Add( $"release v{v}" );
+                    }
+                }
+            }
+            if( !ok )
+            {
+                monitor.Error( $"{what} has not been cleaned: it stays expiring. Run 'ckli version cleanup' again." );
+                success = false;
+                continue;
+            }
+            var newInfo = new DeprecatedTagInfo( info.ContentInfo,
+                                                 info.Entries.Select( e => e.IsExpiring ? e.WithCleaned( today, [.. kept] ) : e ).ToImmutableArray() );
+            if( !WriteDeprecatedTag( monitor, tc, newInfo ) )
+            {
+                success = false;
+                continue;
+            }
+            monitor.Info( ScreenType.ScreenTag, $"Cleaned {what}{(kept.Count > 0 ? $" (kept: {kept.Concatenate()})" : "")}." );
+            cleaned.Add( tc );
+        }
+        if( cleaned.Count == 0 ) return success;
+        foreach( var r in cleaned.Select( tc => tc.Repo ).Distinct() )
+        {
+            success &= r.GitRepository.PushTags( monitor, [] );
+        }
+        if( raiseEvent )
+        {
+            // The packages left the feeds: whatever mirrors them (the published profiles) is updated.
+            var releaseDatabase = EnsureDatabase( monitor );
+            if( releaseDatabase == null ) return false;
+            foreach( var tc in cleaned )
+            {
+                var info = tc.DeprecatedInfo!;
+                var entry = info.Entries.First( e => e.IsDead );
+                var packages = info.HasExpired ? ImmutableArray<string>.Empty : info.ContentInfo.Produced.Where( info.IsDead ).ToImmutableArray();
+                var release = releaseDatabase.GetReleaseInfo( monitor, tc, ci0version: tc.IsFakeVersion );
+                var e = new VersionDeprecatedEventArgs( monitor, context, World, entry, [(release, packages)] );
+                success &= await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false );
+            }
+        }
+        return success;
+    }
+
+    // Deletes the release of the version on the Git provider of the repository. False when it can't be deleted
+    // (an error has been logged): it is kept.
+    static async Task<bool> DeleteProviderReleaseAsync( IActivityMonitor monitor, Repo repo, SVersion version )
+    {
+        if( !repo.GitRepository.RepositoryKey.TryGetHostingInfo( monitor, out var provider, out var hostedRepoPath ) )
+        {
+            return false;
+        }
+        for( int page = 1; ; ++page )
+        {
+            var list = await provider.GetReleaseListAsync( monitor, hostedRepoPath, page ).ConfigureAwait( false );
+            if( list == null ) return false;
+            var found = list.FirstOrDefault( r => r.Version == version );
+            if( found != null )
+            {
+                return await provider.DeleteReleaseAsync( monitor, hostedRepoPath, found.ReleaseId ).ConfigureAwait( false );
+            }
+            if( list.Count < 100 ) return true;
+        }
+    }
+}
