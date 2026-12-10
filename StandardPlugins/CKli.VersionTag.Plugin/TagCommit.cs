@@ -26,6 +26,7 @@ public sealed class TagCommit : IComparable<TagCommit>, IEquatable<TagCommit>, B
     string? _message;
     BuildContentInfo? _buildContentInfo;
     DeprecatedTagInfo? _deprecatedInfo;
+    Tag? _deprecatedTag;
     TagCommit? _fakeVersion;
     bool _isBranchFake;
 
@@ -43,7 +44,20 @@ public sealed class TagCommit : IComparable<TagCommit>, IEquatable<TagCommit>, B
         _tag = tag;
         _buildContentInfo = contentInfo;
         _deprecatedInfo = deprecatedInfo;
+        if( deprecatedInfo != null ) _deprecatedTag = tag;
         _sha = commit.Sha;
+    }
+
+    /// <summary>
+    /// Attaches the "+deprecated" tag of a partially deprecated release to its regular version tag:
+    /// the release stays a regular one for the packages that are not deprecated.
+    /// </summary>
+    internal void AttachPartialDeprecation( TagCommit deprecated )
+    {
+        Throw.DebugAssert( deprecated._deprecatedInfo != null && !deprecated._deprecatedInfo.IsWholeRelease );
+        Throw.DebugAssert( _deprecatedInfo == null && !_version.HasDeprecatedMetadata );
+        _deprecatedInfo = deprecated._deprecatedInfo;
+        _deprecatedTag = deprecated._tag;
     }
 
     internal void SetFake( TagCommit fake )
@@ -147,15 +161,38 @@ public sealed class TagCommit : IComparable<TagCommit>, IEquatable<TagCommit>, B
     public bool IsBuildingOrLocal => _version.IsBuildingOrLocal();
 
     /// <summary>
-    /// Gets whether this version tag is "+deprecated" one. <see cref="DeprecatedInfo"/> is necessarily not null.
+    /// Gets whether this release is deprecated as a whole: every package it produced is deprecated.
+    /// <see cref="DeprecatedInfo"/> is necessarily not null.
+    /// <para>
+    /// A partially deprecated release is not a deprecated version: it stays a regular one for the packages
+    /// that are not deprecated (see <see cref="HasDeprecatedPackages"/>).
+    /// </para>
     /// </summary>
     [MemberNotNullWhen( true, nameof( DeprecatedInfo ) )]
-    public bool IsDeprecatedVersion => _deprecatedInfo != null;
+    public bool IsDeprecatedVersion => _deprecatedInfo != null && _deprecatedInfo.IsWholeRelease;
 
     /// <summary>
-    /// Gets the deprecated info parsed from <see cref="TagMessage"/> if <see cref="IsDeprecatedVersion"/> is true.
+    /// Gets whether at least one package of this release is deprecated: a "+deprecated" tag exists.
+    /// <see cref="DeprecatedInfo"/> is necessarily not null.
+    /// </summary>
+    [MemberNotNullWhen( true, nameof( DeprecatedInfo ) )]
+    public bool HasDeprecatedPackages => _deprecatedInfo != null;
+
+    /// <summary>
+    /// Gets whether this release is dead: it is deprecated as a whole and every package it produced is dead.
+    /// </summary>
+    public bool IsDeadVersion => _deprecatedInfo != null && _deprecatedInfo.HasExpired;
+
+    /// <summary>
+    /// Gets the deprecated info parsed from the "+deprecated" tag if <see cref="HasDeprecatedPackages"/> is true.
     /// </summary>
     public DeprecatedTagInfo? DeprecatedInfo => _deprecatedInfo;
+
+    /// <summary>
+    /// Gets the "+deprecated" tag if <see cref="HasDeprecatedPackages"/> is true. It is the <see cref="Tag"/>
+    /// when the "+deprecated" tag replaced the regular one (or when the regular one is missing).
+    /// </summary>
+    public Tag? DeprecatedTag => _deprecatedTag;
 
     /// <summary>
     /// Gets whether this version tag is not a "+fake" nor a "+deprecated" one.

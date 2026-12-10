@@ -652,7 +652,9 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 // The commit is tagged with 2 identical versions. What differs is the +deprecated, and/or "local/" prefix.
                 // "local/" applies to regular (deprecations are published) but we can ignore this here: if a "local/" duplicates
                 // a non "local/" (with the same build metadata), we consider that the non local wins.
-                if( exists.IsDeprecatedVersion == newOne.IsDeprecatedVersion && exists.IsBuildingOrLocal != newOne.IsBuildingOrLocal )
+                bool existsIsDeprecatedTag = exists.Version.HasDeprecatedMetadata;
+                bool newOneIsDeprecatedTag = newOne.Version.HasDeprecatedMetadata;
+                if( existsIsDeprecatedTag == newOneIsDeprecatedTag && exists.IsBuildingOrLocal != newOne.IsBuildingOrLocal )
                 {
                     if( newOne.IsBuildingOrLocal )
                     {
@@ -674,6 +676,21 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 // Because we previously excluded bad +deprecated tags (with unreadable content), we can keep the
                 // code simple here.
                 //
+                // A partially deprecated release stays a regular one for the packages that are not deprecated:
+                // the regular tag is collected and carries the deprecation.
+                if( existsIsDeprecatedTag != newOneIsDeprecatedTag
+                    && !exists.IsBuildingOrLocal && !newOne.IsBuildingOrLocal
+                    && !(existsIsDeprecatedTag ? exists : newOne).IsDeprecatedVersion )
+                {
+                    var (regular, deprecated) = existsIsDeprecatedTag ? (newOne, exists) : (exists, newOne);
+                    regular.AttachPartialDeprecation( deprecated );
+                    if( regular == newOne )
+                    {
+                        v2c[newOne.Version] = newOne;
+                        ReplaceTagCommit( ref topHot, ref lastStable, exists, newOne );
+                    }
+                    continue;
+                }
                 if( exists.IsDeprecatedVersion && newOne.IsRegularVersion )
                 {
                     // The collected tag is the deprecated one.

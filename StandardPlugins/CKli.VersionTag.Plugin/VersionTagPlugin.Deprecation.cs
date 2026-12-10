@@ -138,8 +138,8 @@ public sealed partial class VersionTagPlugin
         //  - And that it appears in the PersistentDeferredPushRefSpecs ("+refs/tags/...").
         //  - And if HasExpired, the deprecated tag version appears in the PersistentDeferredPushRefSpecs (in order to remove it ":refs/tags/...").
         // These are persistent: the deprecation is locally complete, if the push below fails, the next push publishes it.
-        DeprecatedTagInfo? tagInfo = EnsureRootDeprecatedTag( monitor, tagCommit, reason, daysDelay, allowUpdate );
-        if( tagInfo == null )
+        DeprecationEntry? rootEntry = EnsureRootDeprecatedTag( monitor, tagCommit, reason, daysDelay, allowUpdate );
+        if( rootEntry == null )
         {
             return false;
         }
@@ -149,7 +149,7 @@ public sealed partial class VersionTagPlugin
         // is added to it but is NOT deprecated (the propagation stops there with a warning). Only the
         // releases that actually carry a "+deprecated" tag can be mirrored, hence this second collection.
         var deprecated = new List<RepoReleaseInfo>() { releaseInfo };
-        bool success = EnsureImpliedDeprecatedTag( monitor, releaseInfo, visited, deprecated, path: [releaseInfo], tagInfo.DaysDelay, tagInfo.Expiration );
+        bool success = EnsureImpliedDeprecatedTag( monitor, releaseInfo, visited, deprecated, path: [releaseInfo], rootEntry.DaysDelay, rootEntry.Expiration );
 
         using( monitor.OpenInfo( $"Pushing tags creation (and suppression if any) to remote origin repositories." ) )
         {
@@ -159,7 +159,7 @@ public sealed partial class VersionTagPlugin
             }
         }
         // The deprecation is now public: whatever mirrors it can be updated.
-        var e = new VersionDeprecatedEventArgs( monitor, context, World, releaseInfo, tagInfo, [.. deprecated] );
+        var e = new VersionDeprecatedEventArgs( monitor, context, World, releaseInfo, rootEntry, [.. deprecated] );
         if( !await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false ) )
         {
             success = false;
@@ -167,97 +167,98 @@ public sealed partial class VersionTagPlugin
         return success;
     }
 
-    internal static DeprecatedTagInfo? EnsureRootDeprecatedTag( IActivityMonitor monitor,
-                                                                TagCommit existing,
-                                                                string? reason,
-                                                                int daysDelay,
-                                                                bool allowUpdate )
+    /// <summary>
+    /// Ensures the whole release entry of the root of a deprecation: creates it or updates it (--allow-update).
+    /// Returns the entry that drives the propagation, null on error.
+    /// </summary>
+    internal static DeprecationEntry? EnsureRootDeprecatedTag( IActivityMonitor monitor,
+                                                               TagCommit existing,
+                                                               string? reason,
+                                                               int daysDelay,
+                                                               bool allowUpdate )
     {
-        var tagInfo = existing.DeprecatedInfo;
-        if( tagInfo == null )
+        Throw.DebugAssert( "We used GetWithoutIssue and existing is not a +fake.", existing.BuildContentInfo != null );
+        var info = existing.DeprecatedInfo;
+        var entry = info?.FindEntry( default );
+        // Normalize empty reason to null.
+        reason = string.IsNullOrWhiteSpace( reason ) ? null : reason;
+        if( entry == null )
         {
             if( daysDelay == -1 )
             {
                 monitor.Error( "To create a new deprecation tag, flag --immediate or option --days must be specified." );
                 return null;
             }
-            return CreateDeprecationTag( monitor, existing, reason, daysDelay );
+            entry = new DeprecationEntry( DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) ),
+                                          daysDelay,
+                                          reason ?? DeprecatedTagInfo.UnspecifiedReason );
         }
-        if( tagInfo.HasExpired )
+        else
         {
-            monitor.Warn( $"""
-            Version 'v{existing.Version}' has already expired:
-            {existing.TagMessage}
+            if( entry.HasExpired )
+            {
+                monitor.Warn( $"""
+                Version 'v{existing.Version}' has already expired:
+                {existing.DeprecatedTag?.Annotation?.Message}
 
-            """ );
-            // We return the expired tagInfo.
-            return tagInfo;
-        }
-        // Updated +deprecated tag.
-        if( !allowUpdate )
-        {
-            monitor.Error( $"""
-                This version is already 'v{existing.Version}':
-                {existing.TagMessage}
-
-                Use --allow-update to update it.
                 """ );
-            return null;
-        }
-        // Normalize empty reason to null.
-        reason = string.IsNullOrWhiteSpace( reason ) ? null : reason;
-        if( daysDelay == -1 && reason == null )
-        {
-            monitor.Error( $"""
-                To update 'v{existing.Version}', at least --immediate, --days and/or --reason must be specified.
-                """ );
-            return null;
-        }
-        var newExpiration = daysDelay != -1
-                                ? DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) )
-                                : tagInfo.Expiration;
+                return entry;
+            }
+            if( !allowUpdate )
+            {
+                monitor.Error( $"""
+                    This version is already 'v{existing.Version}':
+                    {existing.DeprecatedTag?.Annotation?.Message}
 
-        return newExpiration == tagInfo.Expiration && (reason == null || reason == tagInfo.Reason)
-                ? tagInfo
-                : UpdateExistingDeprecationTag( monitor, existing, tagInfo, reason, daysDelay, newExpiration );
+                    Use --allow-update to update it.
+                    """ );
+                return null;
+            }
+            if( daysDelay == -1 && reason == null )
+            {
+                monitor.Error( $"""
+                    To update 'v{existing.Version}', at least --immediate, --days and/or --reason must be specified.
+                    """ );
+                return null;
+            }
+            var newExpiration = daysDelay != -1
+                                    ? DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) )
+                                    : entry.Expiration;
+            if( newExpiration == entry.Expiration && (reason == null || reason == entry.Reason) )
+            {
+                return entry;
+            }
+            entry = new DeprecationEntry( newExpiration,
+                                          daysDelay != -1 ? daysDelay : entry.DaysDelay,
+                                          reason ?? entry.Reason );
+        }
+        var newInfo = info?.SetEntry( entry ) ?? new DeprecatedTagInfo( existing.BuildContentInfo, [entry] );
+        return WriteDeprecatedTag( monitor, existing, newInfo ) ? entry : null;
     }
 
-    // This is used by UpdateExistingDeprecationTag and CreateDeprecationTag: this pushes the
-    // tag creation/update to the origin remote.
-    static bool AddTag( IActivityMonitor monitor, Repo repo, TagCommit existing, DeprecatedTagInfo tagInfo, string name )
+    /// <summary>
+    /// Writes (creates or updates) the "+deprecated" tag of a release and, when the release is dead, removes its
+    /// regular version tag. Both are pushed by the persistent deferred push ref specs.
+    /// </summary>
+    static bool WriteDeprecatedTag( IActivityMonitor monitor, TagCommit existing, DeprecatedTagInfo info )
     {
+        var repo = existing.Repo;
+        bool isNew = existing.DeprecatedTag == null;
+        var name = existing.DeprecatedTag?.FriendlyName ?? $"v{existing.Version}+deprecated";
         repo.GitRepository.Repository.Tags.Add( name,
                                                 existing.Commit,
                                                 repo.GitRepository.Committer,
-                                                tagInfo.ToString(),
+                                                info.ToString(),
                                                 allowOverwrite: true );
-        return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$"+refs/tags/{name}"] );
-    }
-
-    static DeprecatedTagInfo? UpdateExistingDeprecationTag( IActivityMonitor monitor,
-                                                            TagCommit existingCommit,
-                                                            DeprecatedTagInfo existingTagInfo,
-                                                            string? reason,
-                                                            int daysDelay,
-                                                            DateOnly expiration )
-    {
-        existingTagInfo = new DeprecatedTagInfo( existingTagInfo.ContentInfo,
-                                                 expiration,
-                                                 daysDelay != -1 ? daysDelay : existingTagInfo.DaysDelay,
-                                                 reason ?? existingTagInfo.Reason );
-
-        var name = existingCommit.Tag.FriendlyName;
-        var repo = existingCommit.Repo;
-        if( !AddTag( monitor, repo, existingCommit, existingTagInfo, name ) )
+        if( !repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$"+refs/tags/{name}"] ) )
         {
-            return null;
+            return false;
         }
-        if( existingTagInfo.HasExpired )
+        if( info.HasExpired )
         {
-            var n = existingCommit.Version.SetBuildMetaData( null ).ToString();
+            var n = existing.Version.SetBuildMetaData( null ).ToString();
             var vN = 'v' + n;
             monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{vN}' tag (from local and remote) in '{repo.DisplayPath}'." );
-
             var localTags = repo.GitRepository.Repository.Tags;
             if( localTags[n] != null )
             {
@@ -267,50 +268,10 @@ public sealed partial class VersionTagPlugin
             {
                 localTags.Remove( vN );
             }
-            if( !repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$":refs/tags/{n}", $":refs/tags/{vN}"] ) )
-            {
-                return null;
-            }
+            return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$":refs/tags/{n}", $":refs/tags/{vN}"] );
         }
-        else
-        {
-            monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been updated in '{repo.DisplayPath}'." );
-        }
-        return existingTagInfo;
-    }
-
-    static DeprecatedTagInfo? CreateDeprecationTag( IActivityMonitor monitor, TagCommit existing, string? reason, int daysDelay )
-    {
-        Throw.DebugAssert( "We used GetWithoutIssue and existing is not a +fake.", existing.BuildContentInfo != null );
-        var tagInfo = new DeprecatedTagInfo( existing.BuildContentInfo,
-                                             DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) ),
-                                             daysDelay,
-                                             reason ?? DeprecatedTagInfo.UnspecifiedReason );
-
-        var name = $"v{existing.Version}+deprecated";
-        if( !AddTag( monitor, existing.Repo, existing, tagInfo, name ) )
-        {
-            return null;
-        }
-        if( tagInfo.HasExpired )
-        {
-            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{existing.Version.ParsedText}' tag (from local and remote) in '{existing.Repo.DisplayPath}'." );
-
-            var localTags = existing.Repo.GitRepository.Repository.Tags;
-            if( localTags[existing.Version.ParsedText] != null )
-            {
-                localTags.Remove( existing.Version.ParsedText );
-            }
-            if( !existing.Repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$":refs/tags/{existing.Version.ParsedText}"] ) )
-            {
-                return null;
-            }
-        }
-        else
-        {
-            monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been created in '{existing.Repo.DisplayPath}'." );
-        }
-        return tagInfo;
+        monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been {(isNew ? "created" : "updated")} in '{repo.DisplayPath}'." );
+        return true;
     }
 
     bool EnsureImpliedDeprecatedTag( IActivityMonitor monitor,
@@ -358,18 +319,18 @@ public sealed partial class VersionTagPlugin
                 else
                 {
                     // Tag exists, is not a fake one and is not the alive version: it may already be deprecated.
+                    // The consumer release is deprecated as a whole: its content doesn't say which of its packages
+                    // use the deprecated ones.
                     var tagInfo = tagCommit.DeprecatedInfo;
-                    if( tagInfo != null )
+                    var existingEntry = tagInfo?.FindEntry( default );
+                    if( existingEntry != null )
                     {
                         // If the existing deprecation is planned but later than the
                         // current one: the earlier obviously wins.
-                        if( tagInfo.Expiration > expiration
-                            && UpdateExistingDeprecationTag( monitor,
-                                                             tagCommit,
-                                                             tagInfo,
-                                                             reason: null,
-                                                             tagInfo.DaysDelay,
-                                                             expiration ) == null )
+                        if( existingEntry.Expiration > expiration
+                            && !WriteDeprecatedTag( monitor,
+                                                    tagCommit,
+                                                    tagInfo!.SetEntry( new DeprecationEntry( expiration, existingEntry.DaysDelay, existingEntry.Reason ) ) ) )
                         {
                             return false;
                         }
@@ -384,7 +345,11 @@ public sealed partial class VersionTagPlugin
                             sb.Append( c.Repo.DisplayPath ).Append( '/' ).Append( c.Version );
                             if( i > 0 ) sb.Append( " <- " );
                         }
-                        if( CreateDeprecationTag( monitor, tagCommit, reason: sb.ToString(), daysDelay ) == null )
+                        Throw.DebugAssert( "We used GetWithoutIssue and tagCommit is not a +fake.", tagCommit.BuildContentInfo != null );
+                        var entry = new DeprecationEntry( expiration, daysDelay < 0 ? 0 : daysDelay, sb.ToString() );
+                        if( !WriteDeprecatedTag( monitor,
+                                                 tagCommit,
+                                                 tagInfo?.SetEntry( entry ) ?? new DeprecatedTagInfo( tagCommit.BuildContentInfo, [entry] ) ) )
                         {
                             return false;
                         }
