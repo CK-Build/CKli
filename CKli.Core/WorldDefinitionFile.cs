@@ -433,7 +433,8 @@ public sealed class WorldDefinitionFile
         var found = FindReferences( nameOrUrl );
         if( found.Count == 0 )
         {
-            monitor.Warn( $"No <Reference /> matching '{nameOrUrl}' in world '{_world.FullName}'." );
+            // Removing is idempotent: this is not a warning.
+            monitor.Info( ScreenType.ScreenTag, $"No <Reference /> matching '{nameOrUrl}' in world '{_world.FullName}': nothing to remove." );
             return true;
         }
         if( found.Count > 1 )

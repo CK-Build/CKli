@@ -265,7 +265,8 @@ sealed partial class World
             }
             return true;
         }
-        monitor.Warn( $"Repository '{nameOrUrl}' is not defined in world '{_name.FullName}'." );
+        // Removing is idempotent: this is not a warning.
+        monitor.Info( ScreenType.ScreenTag, $"Repository '{nameOrUrl}' is not defined in world '{_name.FullName}': nothing to remove." );
         return true;
     }
 

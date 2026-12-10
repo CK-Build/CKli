@@ -359,7 +359,8 @@ public sealed partial class GitRepository
             }
             if( token == null )
             {
-                monitor.Warn( $"Lock '{_lockRef}' is already released." );
+                // Releasing is idempotent: this is not a warning.
+                monitor.Info( $"Lock '{_lockRef}' is already released." );
                 RemoveLocalRef();
                 return true;
             }

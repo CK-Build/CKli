@@ -590,11 +590,13 @@ public class StackReferenceTests
         (await Remove( context, withIssues.StackUri.ToString() )).ShouldBeTrue();
         ReadReferences( context ).ShouldBeEmpty();
 
-        // Removing what is not there is not an error.
+        // Removing what is not there is not an error, nor a warning.
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        using( TestHelper.Monitor.CollectEntries( out var warnings, LogLevelFilter.Warn ) )
         {
             (await Remove( context, "One" )).ShouldBeTrue();
-            logs.ShouldContain( l => l.Contains( "No <Reference /> matching 'One'" ) );
+            logs.ShouldContain( l => l.Contains( "No <Reference /> matching 'One'" ) && l.EndsWith( ": nothing to remove." ) );
+            warnings.ShouldBeEmpty();
         }
     }
 
