@@ -141,6 +141,7 @@ public sealed partial class VersionTagPlugin
             }
             using var _ = monitor.OpenInfo( $"Cleaning {what}: {packages.Concatenate()}." );
             bool ok = true;
+            bool throttled = false;
             var kept = new List<string>();
             foreach( var f in feeds )
             {
@@ -166,7 +167,12 @@ public sealed partial class VersionTagPlugin
                 {
                     foreach( var v in forFeed )
                     {
-                        ok &= await client.DeleteAsync( monitor, id, v ).ConfigureAwait( false );
+                        // Deleting is idempotent: a package that is not on the feed is not a failure.
+                        switch( await client.TryDeleteAsync( monitor, id, v ).ConfigureAwait( false ) )
+                        {
+                            case NuGetDeleteResult.Throttled: throttled = true; break;
+                            case NuGetDeleteResult.Failed: ok = false; break;
+                        }
                     }
                 }
             }
@@ -188,6 +194,12 @@ public sealed partial class VersionTagPlugin
             if( !ok )
             {
                 monitor.Error( $"{what} has not been cleaned: it stays expiring. Run 'ckli version cleanup' again." );
+                success = false;
+                continue;
+            }
+            if( throttled )
+            {
+                monitor.Warn( ScreenType.ScreenTag, $"{what} has not been cleaned: a feed refuses more deletions for now. It stays expiring." );
                 success = false;
                 continue;
             }

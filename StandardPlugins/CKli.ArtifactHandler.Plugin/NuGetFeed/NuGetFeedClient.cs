@@ -28,6 +28,7 @@ namespace CKli.ArtifactHandler.Plugin;
 public sealed partial class NuGetFeedClient : IDisposable
 {
     const int _perPackagePushTimeoutSecond = 60;
+    bool _isThrottled;
 
     readonly string _feedUrl;
     // Null when this client cannot write: a truly public feed has no credentials at all, and a feed with
@@ -219,15 +220,45 @@ public sealed partial class NuGetFeedClient : IDisposable
     /// <param name="packageId">The package identifier.</param>
     /// <param name="version">The version to delete.</param>
     /// <param name="cancellationToken">Optional cancellation token.</param>
-    /// <returns>True on success, false on error.</returns>
+    /// <returns>True on success (the package is not on the feed anymore), false on error.</returns>
     public async Task<bool> DeleteAsync( IActivityLineEmitter logger,
                                          string packageId,
                                          SVersion version,
                                          CancellationToken cancellationToken = default )
     {
+        var r = await TryDeleteAsync( logger, packageId, version, cancellationToken ).ConfigureAwait( false );
+        return r is NuGetDeleteResult.Deleted or NuGetDeleteResult.Absent;
+    }
+
+    /// <summary>
+    /// Gets whether the feed refused a deletion because too many have been sent (nuget.org limits the number
+    /// of deletions per hour: "403 Quota Exceeded"). Once throttled, this client sends no more delete requests:
+    /// <see cref="TryDeleteAsync"/> returns <see cref="NuGetDeleteResult.Throttled"/> at once.
+    /// </summary>
+    public bool IsThrottled => _isThrottled;
+
+    /// <summary>
+    /// Sends a delete request for the specified package version (see <see cref="DeleteAsync(IActivityLineEmitter, string, SVersion, CancellationToken)"/>).
+    /// Deleting is idempotent: a package that is not on the feed (a 404 from a remote feed) is <see cref="NuGetDeleteResult.Absent"/>.
+    /// </summary>
+    /// <param name="logger">The logger to use.</param>
+    /// <param name="packageId">The package identifier.</param>
+    /// <param name="version">The version to delete.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    /// <returns>The outcome. An error is logged only for <see cref="NuGetDeleteResult.Failed"/>.</returns>
+    public async Task<NuGetDeleteResult> TryDeleteAsync( IActivityLineEmitter logger,
+                                                         string packageId,
+                                                         SVersion version,
+                                                         CancellationToken cancellationToken = default )
+    {
         Throw.CheckState( CanWrite );
         Throw.CheckNotNullOrWhiteSpaceArgument( packageId );
         Throw.CheckNotNullArgument( version );
+        if( _isThrottled )
+        {
+            logger.Trace( $"Skipping the deletion of '{packageId}@{version}': '{_feedUrl}' refuses more deletions for now." );
+            return NuGetDeleteResult.Throttled;
+        }
         logger.Trace( $"Sending delete request for '{packageId}@{version}' on '{_feedUrl}'." );
         try
         {
@@ -236,7 +267,12 @@ public sealed partial class NuGetFeedClient : IDisposable
                 // Delete the V3 expanded folder structure directly: {root}/{id}/{version}/
                 // Deleting a missing package is a no-op (like on a remote feed).
                 var versionFolder = Path.Combine( _localPath, packageId.ToLowerInvariant(), version.ToString().ToLowerInvariant() );
-                if( Directory.Exists( versionFolder ) ) Directory.Delete( versionFolder, recursive: true );
+                if( !Directory.Exists( versionFolder ) )
+                {
+                    logger.Info( $"'{packageId}@{version}' is not on '{_feedUrl}': nothing to delete." );
+                    return NuGetDeleteResult.Absent;
+                }
+                Directory.Delete( versionFolder, recursive: true );
             }
             else
             {
@@ -249,13 +285,57 @@ public sealed partial class NuGetFeedClient : IDisposable
                                        noServiceEndpoint: false,
                                        new LoggerAdapter( logger ) );
             }
-            return true;
+            return NuGetDeleteResult.Deleted;
         }
         catch( Exception ex )
         {
-            logger.Error( $"Failed to delete '{packageId}@{version}' on '{_feedUrl}'.", ex );
-            return false;
+            switch( ClassifyDeleteFailure( ex ) )
+            {
+                case NuGetDeleteResult.Absent:
+                    logger.Info( $"'{packageId}@{version}' is not on '{_feedUrl}': nothing to delete." );
+                    return NuGetDeleteResult.Absent;
+                case NuGetDeleteResult.Throttled:
+                    _isThrottled = true;
+                    logger.Warn( $"""
+                        '{_feedUrl}' refuses more deletions for now ({ex.Message}): '{packageId}@{version}' and the next ones are not deleted.
+                        Retry later: the feed limits the number of deletions per hour.
+                        """ );
+                    return NuGetDeleteResult.Throttled;
+                default:
+                    logger.Error( $"Failed to delete '{packageId}@{version}' on '{_feedUrl}'.", ex );
+                    return NuGetDeleteResult.Failed;
+            }
         }
+    }
+
+    /// <summary>
+    /// Classifies the exception of a failed delete request: a 404 is <see cref="NuGetDeleteResult.Absent"/>
+    /// (the package is not on the feed), a 429 or a "403 Quota Exceeded" (nuget.org) is
+    /// <see cref="NuGetDeleteResult.Throttled"/>, anything else is <see cref="NuGetDeleteResult.Failed"/>.
+    /// </summary>
+    /// <param name="ex">The exception.</param>
+    /// <returns>The outcome.</returns>
+    public static NuGetDeleteResult ClassifyDeleteFailure( Exception ex )
+    {
+        if( ex is System.Net.Http.HttpRequestException h )
+        {
+            // The status code is in the message ("Response status code does not indicate success: 404 (Not Found).")
+            // when the exception doesn't carry it.
+            var status = h.StatusCode;
+            if( status == null )
+            {
+                if( h.Message.Contains( ": 404 " ) ) status = HttpStatusCode.NotFound;
+                else if( h.Message.Contains( ": 429 " ) ) status = HttpStatusCode.TooManyRequests;
+                else if( h.Message.Contains( ": 403 " ) ) status = HttpStatusCode.Forbidden;
+            }
+            if( status == HttpStatusCode.NotFound ) return NuGetDeleteResult.Absent;
+            if( status == HttpStatusCode.TooManyRequests
+                || (status == HttpStatusCode.Forbidden && h.Message.Contains( "Quota", StringComparison.OrdinalIgnoreCase )) )
+            {
+                return NuGetDeleteResult.Throttled;
+            }
+        }
+        return NuGetDeleteResult.Failed;
     }
 
     /// <summary>
