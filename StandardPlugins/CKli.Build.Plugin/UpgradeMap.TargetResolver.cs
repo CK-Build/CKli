@@ -144,7 +144,7 @@ public sealed partial class UpgradeMap
                 if( versions == null ) continue;
                 foreach( var v in versions )
                 {
-                    // There is no finer filter than this: CSVersionKindFilter rejects every non CSemVer version
+                    // There is no finer filter than this: CSVersionKindFilter rejects every non-conformant version
                     // (most third party prereleases are), so plain SemVer precedence is what applies. A CI
                     // version is never a target: our own CI notion lives in the References, not in a feed.
                     if( v.IsCI ) continue;

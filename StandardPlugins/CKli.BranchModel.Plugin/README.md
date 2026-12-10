@@ -1,7 +1,7 @@
 # CKli.BranchModel.Plugin
 
 **CKli.BranchModel.Plugin** defines and enforces CKli's branching convention: the ordered set of
-"hot" branches (`stable` plus opened CSemVer pre-release branches, and ad-hoc `explo/` branches),
+"hot" branches (`stable` plus opened pre-release branches, and ad-hoc `explo/` branches),
 each with an optional `dev/` working branch, kept synchronized according to a configurable
 propagation rule. It is the plugin every other build/version-related plugin in the `StandardPlugins`
 tree is built on top of.
@@ -77,7 +77,7 @@ A **`BranchName`** is an immutable node in a tree: it has a `Name`, a `DevName` 
 `Name` in the default World, "`@lts/dev/`" + the rest of the name in a Long Term Support one, so that every git
 branch of a LTS World is under its "`@lts/`" prefix), a `ConfigurationName`, an `Index` (used to align with per-repo arrays), a `Parent` (null
 only for the root), a `LinkType` describing how it is kept in sync with its parent, and a
-`VersionKind` (`CSVersionKind`, from CSemVer — `Stable`, `Alpha`..`Zulu`, or `Exploratory`).
+`VersionKind` (`CSVersionKind`, from CK.SVersion — `Stable`, `Alpha`..`Zulu`, or `Exploratory`).
 
 **`Name` is the actual git branch name; `ConfigurationName` is the same name without the
 `{LTSName}/` prefix, and it is the only one that may be written to the configuration.** They differ
@@ -90,7 +90,7 @@ A **`BranchNamespace`** owns the whole tree for a World:
 
 - **`Root`** — the single stable branch (`stable` by default, configurable, prefixed with the
   World's `WorldName.LTSName` in an LTS world, e.g. `net8/stable`).
-- **`MainLineBranches`** — the root followed by the opened CSemVer pre-release branches
+- **`MainLineBranches`** — the root followed by the opened pre-release branches
   (`alpha`..`zulu`), ordered from least to most stable, each with its own `LinkType`. This is what
   the `Root` XML attribute and the `<Prerelease>` elements encode.
 - **`ExploratoryBranches`** — `explo/name` branches, each anchored under a main-line branch or
@@ -121,7 +121,7 @@ rather than mutating in place. `BranchModelPlugin` persists the result back to t
   irrelevant**: those names carry a total order, so the parent chain is a function of the names alone
   and the parser sorts them (`AddOrUpdate` sorts the same way when it adds one). Only a *duplicate*
   `Name` is an error — that is one branch with two link types. They are written back in decreasing
-  CSemVer stability order, which is the parent chain read top down. `Link` defaults to `Full`.
+  stability order (`alpha` is the least stable), which is the parent chain read top down. `Link` defaults to `Full`.
   This is what separates them from `<Explo>`: an exploratory name carries no order, which is why that
   element needs an explicit `Parent` (or XML nesting) and this one does not.
 - **`AutoFixDevBranch`** (attribute, optional, default `true`) — keeps each `dev/` branch consistent

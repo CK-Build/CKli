@@ -121,7 +121,7 @@ public sealed partial class BranchNamespace : IEquatable<BranchNamespace>
             }
             if( configuration == null ) return result;
 
-            // The <Prerelease> element order is IRRELEVANT: the CSemVer prerelease names carry a total order,
+            // The <Prerelease> element order is IRRELEVANT: the conformant prerelease names (alpha..zulu) carry a total order,
             // so the parent chain is a function of the names alone and nothing is gained by demanding that the
             // document agree with it. They are sorted here, exactly like AddOrUpdate sorts when it adds one
             // (WriteConfiguration then writes them back in that order).

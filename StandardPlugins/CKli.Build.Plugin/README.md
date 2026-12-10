@@ -360,7 +360,7 @@ the flag is warned that nothing can anchor a target - it is a dead end, not a de
 ignored.
 
 When the feeds do answer, there is no finer version filter than stable/not: `CSVersionKindFilter` rejects every
-non-CSemVer version, so most third party prereleases (`2.0.0-rc.2.23479.6`) would never be seen. Plain SemVer
+non-conformant version, so most third party prereleases (`2.0.0-rc.2.23479.6`) would never be seen. Plain SemVer
 precedence applies - a root branch takes only `SVersion.IsStable`, a prerelease or exploratory branch takes
 everything - and a CI version is never a target (the CI notion here lives in the References, not in a feed).
 

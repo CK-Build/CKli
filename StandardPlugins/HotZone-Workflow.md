@@ -66,8 +66,8 @@ recognizes, each one paired with its own `dev/` branch exactly as `stable` is.
 ### The main line: a NATO-alphabet prerelease chain
 
 Beyond `stable`, a World can configure a chain of prerelease tiers named after the NATO phonetic
-alphabet — `alpha`, `bravo`, `charlie`, … up to `zulu` — the 26 names CSemVer defines as conformant
-prerelease identifiers, corresponding to an increasing quality: `alpha` is the first and weakest of
+alphabet — `alpha`, `bravo`, `charlie`, … up to `zulu` — the 26 names [Conformant SVersion](https://github.com/CK-Build/CK-SVersion/blob/stable/CK.SVersion/README.md#definition-of-a-conformant-sversion) defines
+as prerelease identifiers, corresponding to an increasing quality: `alpha` is the first and weakest of
 them, `zulu` the last and strongest, right before `stable` itself. A World's configuration lists
 whichever subset of these tiers it wants, ordered by *decreasing* quality: the tier closest to `zulu`
 sits closest to `stable`, and each one further down the alphabet is a child of the one configured just

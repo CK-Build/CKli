@@ -1,17 +1,17 @@
 # CKli.VersionTag.Plugin
 
-Manages **CSemVer version tags** on a `Repo`'s commits: discovers, validates, and indexes every version tag in a
+Manages the **version tags** on a `Repo`'s commits: discovers, validates, and indexes every version tag in a
 repository, computes the next version to build, tracks release dependencies across the whole World, and implements
 version deprecation. It is the plugin that turns a bag of git tags into a coherent, queryable release history.
 
 ## Why
 
-CKli builds NuGet/artifact releases by tagging commits with CSemVer versions (`v1.2.3`, `v1.2.3-alpha.1`, CI builds,
-etc.), using the [CSemVer](https://csemver.org) library (`CK.Core.SVersion`, `CSVersionKind`, `SVersionChange`...).
+CKli builds NuGet/artifact releases by tagging commits with [Conformant SVersions](https://github.com/CK-Build/CK-SVersion/blob/stable/CK.SVersion/README.md#definition-of-a-conformant-sversion) (`v1.2.3`,
+`v1.2.3-alpha.1`, CI builds, etc.), using the CK.SVersion library (`CK.Core.SVersion`, `CSVersionKind`, `SVersionChange`...).
 Tags alone are a flat, unordered set with no guarantee of consistency: duplicate versions, versions on the wrong
 commit, gaps in the Major.Minor.Patch sequence, orphaned CI tags, etc. `VersionTagPlugin` is the component that:
 
-- **Parses and validates** every tag in a repo against CSemVer + CKli's own conventions (`local/`, `building/`
+- **Parses and validates** every tag in a repo against the Conformant SVersion rules + CKli's own conventions (`local/`, `building/`
   prefixes; `+fake`, `+deprecated`, `+invalid` build metadata; `ci.0`/`--ci.0` markers), and turns the valid ones
   into an indexed, conflict-free view (`VersionTagInfo`).
 - Computes the **"hot zone"**: the span of commits between the last published stable version and the current
@@ -256,7 +256,7 @@ deliberately *not* applied, unlike `SVersion.SetNextVersionNumbers( SVersionChan
 
 **The cut is written as its `-0` prerelease** (`2.0.0-0`, not `2.0.0`). Both bounds exclude themselves, so a cut
 that a repository could actually produce would belong to *no* World at all. `-0` is the smallest possible version
-of its `Major.Minor.Patch` and is not a conformant CSemVer version, so nothing can ever land on it — and
+of its `Major.Minor.Patch` and is not a Conformant SVersion, so nothing can ever land on it — and
 `BuildPlugin`'s "Missing initial version" fix, which builds its `+fake` tag from `InfVersion`'s
 `Major.Minor.Patch` alone, then starts the default World exactly *at* the cut (`v2.0.0+fake` → `v2.0.0`). This is
 the same projection `MigrationPlugin.InitializeInfVersionFromMaster` applies.
