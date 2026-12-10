@@ -18,7 +18,7 @@ public sealed class CKliPluginRemove : Command
     internal CKliPluginRemove()
         : base( null,
                 "plugin remove",
-                "Fully removes a plugin from the current World. It must not have dependent plugins otherwise this fails.",
+                "[World] Fully removes a plugin from the current World. It must not have dependent plugins otherwise this fails.",
                 [("pluginName", """The plugin name "MyPlugin" (or "CKli.MyPlugin.Plugin") to remove.""")],
                 [],
                 [

@@ -14,7 +14,7 @@ public sealed class CKliPluginCompile : Command
     internal CKliPluginCompile()
         : base( null,
                 "plugin compile",
-                "Compiles installed plugins and sets compilation mode.",
+                "[World] Compiles installed plugins and sets compilation mode.",
                 arguments: [],
                 options: [(["--mode"],
                             """

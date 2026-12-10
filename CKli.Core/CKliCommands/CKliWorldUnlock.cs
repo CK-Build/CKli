@@ -13,7 +13,7 @@ sealed class CKliWorldUnlock : Command
         : base( null,
                 "world unlock",
                 """
-                Releases a lock of the current World that "ckli world lock" acquired, from any earlier run:
+                [World] Releases a lock of the current World that "ckli world lock" acquired, from any earlier run:
                 the remote reference is the state, so nothing has to be kept locally between the two commands.
                 Releasing a lock that is not held is not an error, and a lock held by somebody else is left
                 strictly alone (this never forces).
@@ -21,7 +21,7 @@ sealed class CKliWorldUnlock : Command
                 [("name", "The lock name. It must not contain a '/'.")],
                 [],
                 [],
-                summary: "Releases a lock of the current World acquired by \"ckli world lock\"." )
+                summary: "[World] Releases a lock of the current World acquired by \"ckli world lock\"." )
     {
     }
 

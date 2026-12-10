@@ -13,7 +13,7 @@ public sealed class CKliPluginInfo : Command
     internal CKliPluginInfo()
         : base( null,
                 "plugin info",
-                "Provides information about installed plugins.",
+                "[World] Provides information about installed plugins.",
                 arguments: [],
                 options: [],
                 flags: [

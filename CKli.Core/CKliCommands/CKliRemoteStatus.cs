@@ -17,7 +17,7 @@ sealed class CKliRemoteStatus : Command
         : base( null,
                 "remote status",
                 """
-                Displays the state of the remote repositories of the Stack and of the current World, as their hosting
+                [World] Displays the state of the remote repositories of the Stack and of the current World, as their hosting
                 providers see them: whether they exist, are archived, public or private, their default branch and their
                 web url. A missing remote, an archived one (it is read-only: pushing to it fails) or a remote that
                 cannot be read is a warning.
@@ -27,7 +27,7 @@ sealed class CKliRemoteStatus : Command
                 [
                     (["--max-dop"], "Limits the parallelism when querying the hosting providers.")
                 ],
-                summary: "Displays the state of the remote repositories of the Stack and of the current World." )
+                summary: "[World] Displays the state of the remote repositories of the Stack and of the current World." )
     {
     }
 

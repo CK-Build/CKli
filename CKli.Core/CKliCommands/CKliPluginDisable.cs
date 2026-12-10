@@ -10,7 +10,7 @@ sealed class CKliPluginDisable : Command
     public CKliPluginDisable()
         : base( null,
                 "plugin disable",
-                """Disables a plugin.""",
+                """[World] Disables a plugin.""",
                 [("name", """Plugin name to disable.""")],
                 [], [] )
     {

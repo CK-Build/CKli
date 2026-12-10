@@ -13,7 +13,7 @@ public sealed class CKliRepoCreate : Command
     public CKliRepoCreate()
         : base( null,
                 "repo create",
-                "Creates a new remote repository and adds it to the current world. The repository is cloned in the current directory.",
+                "[World] Creates a new remote repository and adds it to the current world. The repository is cloned in the current directory.",
                 [("repositoryUrl", "Url of the repository to create and add to the current World.")],
                 [],
                 [

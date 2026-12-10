@@ -18,7 +18,7 @@ public sealed class CKliPluginAdd : Command
     internal CKliPluginAdd()
         : base( null,
                 "plugin add",
-                "Adds a new plugin (or sets the version of an existing one) in the current World's plugins.",
+                "[World] Adds a new plugin (or sets the version of an existing one) in the current World's plugins.",
                 [("package", """Package "Name@Version" or ""CKli.Name.Plugin@Version" to add. CKli plugin packages are normalized to "CKli.XXX.Plugin".""")],
                 [],
                 [

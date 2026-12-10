@@ -14,7 +14,7 @@ sealed class CKliLTSClone : Command
         : base( null,
                 "world lts clone",
                 """
-                Clones the repositories of an existing Long-Term-Support World of the current Stack into
+                [World] Clones the repositories of an existing Long-Term-Support World of the current Stack into
                 its own "@ltsName/" folder. Only the missing repositories are cloned: running this again
                 does nothing.
                 """,

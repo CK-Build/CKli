@@ -14,7 +14,7 @@ sealed class CKliRemoteStackMigrate : Command
         : base( null,
                 "remote stack migrate",
                 """
-                Moves the Stack repository to a new remote url: creates the new remote repository if needed,
+                [World] Moves the Stack repository to a new remote url: creates the new remote repository if needed,
                 changes the 'origin' url, pushes the Stack content and archives the previous repository.
                 This is idempotent: running it again on a done migration checks the final state and changes
                 nothing, and running it again on an interrupted one finishes the job.

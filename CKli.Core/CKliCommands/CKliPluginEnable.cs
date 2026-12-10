@@ -10,7 +10,7 @@ sealed class CKliPluginEnable : Command
     public CKliPluginEnable()
         : base( null,
                 "plugin enable",
-                """Enables a plugin that has been disabled.""",
+                """[World] Enables a plugin that has been disabled.""",
                 [("name", """Plugin name to enable.""")],
                 [], [] )
     {

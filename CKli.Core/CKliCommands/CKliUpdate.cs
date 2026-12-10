@@ -17,7 +17,7 @@ sealed class CKliUpdate : Command
     internal CKliUpdate()
         : base( null,
                 "update",
-                "Auto update CKli (must not be in interactive mode).",
+                "[Anywhere] Auto update CKli (must not be in interactive mode).",
                 [],
                 [
                     (["--version"], "Optional explicit version to install. This is required in a LTS world.", Multiple: false)

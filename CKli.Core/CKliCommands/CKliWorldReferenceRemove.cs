@@ -11,7 +11,7 @@ sealed class CKliWorldReferenceRemove : Command
         : base( null,
                 "world reference remove",
                 """
-                Removes a <Reference /> element from the current world.
+                [World] Removes a <Reference /> element from the current world.
                 Removing a reference that doesn't exist is not an error.
                 """,
                 [("nameOrUrl", "Url of the referenced Stack, its repository name (\"XXX-Stack\") or its stack name (\"XXX\").")],

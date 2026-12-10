@@ -13,7 +13,7 @@ sealed class CKliWorldReferenceList : Command
         : base( null,
                 "world reference list",
                 """
-                Lists the <Reference /> elements of the current world: the other Stacks that this world uses
+                [World] Lists the <Reference /> elements of the current world: the other Stacks that this world uses
                 and where they are cloned on this machine.
                 """,
                 [], [], [] )

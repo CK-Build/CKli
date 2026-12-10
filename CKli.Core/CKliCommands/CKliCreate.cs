@@ -13,7 +13,7 @@ sealed class CKliCreate : Command
     internal CKliCreate()
         : base( null,
                 "create",
-                "Creates a new Stack and its remote repository in the current directory.",
+                "[Anywhere] Creates a new Stack and its remote repository in the current directory.",
                 [("stackUrl", "The url stack repository to create. The repository name must end with '-Stack'.")],
                 [],
                 [

@@ -14,14 +14,14 @@ sealed class CKliExec : Command
         : base( null,
                 "exec",
                 """
-                Executes an external process on each Repo (the working directory is the repository working folder).
+                [Folders] Executes an external process on each Repo (the working directory is the repository working folder).
                 The <process-name-and-args> contains the whole command line, for example: 'ckli exec dotnet test'.
                 """,
                 [("process-name-and-args", "Name of the process to run and its arguments.")],
                 [],
                 [(["--ckli-continue-on-error"], "Continue despite of the process returning a non 0 exit code."),
                  (["--ckli-all"], "Consider all the Repos of the current World (even if current path is in a Repo).")],
-                summary: "Executes an external process on each Repo." )
+                summary: "[Folders] Executes an external process on each Repo." )
     {
     }
 

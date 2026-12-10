@@ -25,6 +25,24 @@ public partial class CommandDeclarationTests
         bad.ShouldBeEmpty();
     }
 
+    [Test]
+    public void every_command_starts_its_description_and_summary_with_its_scope()
+    {
+        // The scope tells what the current folder selects: [Repo] (the repository it is run from), [Folders]
+        // (the repositories below it, the whole World with --all), [World] (the current folder doesn't matter)
+        // or [Anywhere] (no World is needed).
+        var bad = CKliCommands.Commands.Namespace.Values.OfType<Command>()
+                    .Where( c => !HasScope( c.Description ) || !HasScope( c.Summary ) )
+                    .Select( c => c.CommandPath )
+                    .ToList();
+        bad.ShouldBeEmpty();
+    }
+
+    internal static bool HasScope( string text ) => ScopeTag().IsMatch( text );
+
+    [GeneratedRegex( @"^\[(Repo|Folders|World|Anywhere)\] \S" )]
+    private static partial Regex ScopeTag();
+
     [GeneratedRegex( "^(-[a-z]|--[a-z0-9]+(-[a-z0-9]+)*)$" )]
     private static partial Regex ValidName();
 }

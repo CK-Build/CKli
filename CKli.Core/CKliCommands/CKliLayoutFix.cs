@@ -13,7 +13,7 @@ public sealed class CKliLayoutFix : Command
     internal CKliLayoutFix()
         : base( null,
                 "layout fix",
-                "Fixes the the folders and repositories layout of the current world (including casing differences).",
+                "[World] Fixes the the folders and repositories layout of the current world (including casing differences).",
                 [],
                 [],
                 [

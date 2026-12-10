@@ -13,7 +13,7 @@ sealed class CKliTagDelete : Command
         : base( null,
                 "tag delete",
                 """
-                Deletes local tags (and/or optionally from the remote "origin").
+                [Folders] Deletes local tags (and/or optionally from the remote "origin").
                 The tags may not exist, this is idempotent.
                 """,
                 [("tag names", "One or more tag names to delete.")],

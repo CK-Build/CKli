@@ -11,7 +11,7 @@ sealed class CKliTagFetch : Command
         : base( null,
                 "tag fetch",
                 """
-                Safe "tag pull" that preserves local tags and local tags in conflicts. This creates only new local tags.
+                [Folders] Safe "tag pull" that preserves local tags and local tags in conflicts. This creates only new local tags.
                 """,
                 [],
                 [],

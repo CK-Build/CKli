@@ -18,7 +18,7 @@ public sealed class CKliPluginCreate : Command
     internal CKliPluginCreate()
         : base( null,
                 "plugin create",
-                "Creates a new source based plugin project for the current World.",
+                "[World] Creates a new source based plugin project for the current World.",
                 [("pluginName", """The plugin name "MyPlugin" (or "CKli.MyPlugin.Plugin") to create.""")],
                 [],
                 [

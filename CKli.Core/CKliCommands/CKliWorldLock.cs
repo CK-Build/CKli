@@ -19,7 +19,7 @@ sealed class CKliWorldLock : Command
         : base( null,
                 "world lock",
                 """
-                Acquires the named lock of the current World, or renews it when this clone already holds it.
+                [World] Acquires the named lock of the current World, or renews it when this clone already holds it.
                 The lock is a reference of the Stack remote: it is shared by every developer of the Stack.
                 Fails when somebody else holds it, naming the holder and when the lock frees itself.
                 Use "ckli world unlock" to release it.
@@ -29,7 +29,7 @@ sealed class CKliWorldLock : Command
                     (["--duration"], $"Lease duration in minutes (defaults to {DefaultDurationMinutes}). The lock frees itself after it.", false)
                 ],
                 [],
-                summary: "Acquires (or renews) a lock of the current World that is shared by every developer of the Stack." )
+                summary: "[World] Acquires (or renews) a lock of the current World that is shared by every developer of the Stack." )
     {
     }
 

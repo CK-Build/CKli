@@ -16,7 +16,7 @@ sealed class CKliLog : Command
     internal CKliLog()
         : base( null,
                 "log",
-                "Opens the log file of the last run.",
+                "[Anywhere] Opens the log file of the last run.",
                 [],
                 [],
                 flags: [(["--folder","-f"], "Open the folder that contains the log files instead of the last log.")] )

@@ -11,7 +11,7 @@ sealed class CKliBranchPush : Command
         : base( null,
                 "branch push",
                 """
-                Pushes the specified branch to its remote "origin" (creating it if it doesn't exist yet).
+                [Folders] Pushes the specified branch to its remote "origin" (creating it if it doesn't exist yet).
                 When applied to multiple Repo, a warning is emitted if the branch doesn't exist.
                 The branch is fetched and must be successfully merged for the push to succeed.
                 """,

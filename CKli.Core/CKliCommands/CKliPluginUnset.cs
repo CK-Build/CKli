@@ -11,7 +11,7 @@ sealed class CKliPluginUnset : Command
         : base( null,
                 "plugin unset",
                 """
-                Clears a plugin configuration: the attribute is removed and the plugin's default value applies again.
+                [World] Clears a plugin configuration: the attribute is removed and the plugin's default value applies again.
                 The attribute name can be prefixed by the plugin short name ("VersionTag.RemoveUselessFakeTag"):
                 this long form is required only when more than one plugin supports the same attribute name.
                 Supported attributes are listed by "ckli plugin info".

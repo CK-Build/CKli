@@ -11,7 +11,7 @@ sealed class CKliPluginSet : Command
         : base( null,
                 "plugin set",
                 """
-                Configures a plugin attribute.
+                [World] Configures a plugin attribute.
                 The attribute name can be prefixed by the plugin short name ("VersionTag.RemoveUselessFakeTag"):
                 this long form is required only when more than one plugin supports the same attribute name.
                 Supported attributes are listed by "ckli plugin info".

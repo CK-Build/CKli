@@ -14,7 +14,7 @@ public sealed class CKliRepoAdd : Command
     public CKliRepoAdd()
         : base( null,
                 "repo add",
-                "Adds a repository to the current world. The repository is cloned in the current directory.",
+                "[World] Adds a repository to the current world. The repository is cloned in the current directory.",
                 [("repositoryUrl", "Url of the repository to add to the current World.")],
                 [],
                 [

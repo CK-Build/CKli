@@ -16,7 +16,7 @@ public sealed class CKliIssue : Command
     internal CKliIssue()
         : base( null,
                 "issue",
-                "Asks plugins to detect any possible issues.",
+                "[Folders] Asks plugins to detect any possible issues.",
                 arguments: [],
                 options: [],
                 [

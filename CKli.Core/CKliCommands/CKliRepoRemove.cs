@@ -12,7 +12,7 @@ sealed class CKliRepoRemove : Command
         : base( null,
                 "repo remove",
                 """
-                Removes a repository from the current world: its local clone is deleted.
+                [World] Removes a repository from the current world: its local clone is deleted.
                 Fails on a dirty working folder. Pushes the repository's branches first (like 'ckli push'), unless --no-push.
                 The plugins check that it can leave the World first: by default, a repository whose published versions
                 are still alive (they may need a fix) is refused, these versions are listed.
@@ -28,7 +28,7 @@ sealed class CKliRepoRemove : Command
                     (["--allow-alive-versions"], "Removes the repository even when some of its published versions are still alive (only warns)."),
                     (["--allow-lts"], "Allows the current world to be a Long Term Support world.")
                 ],
-                summary: "Removes a repository from the current world." )
+                summary: "[World] Removes a repository from the current world." )
     {
     }
 

@@ -11,7 +11,7 @@ sealed class CKliTagPush : Command
         : base( null,
                 "tag push",
                 """
-                Pushes the specified tags from the current Repo into its remote "origin".
+                [Folders] Pushes the specified tags from the current Repo into its remote "origin".
                 Modifications of the remote tags are lost: the local replace them. 
                 """,
                 [("tag names", "One or more tag names to push.")],

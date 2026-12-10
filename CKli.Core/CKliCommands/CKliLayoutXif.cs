@@ -11,7 +11,7 @@ sealed class CKliLayoutXif : Command
         : base( null,
                 "layout xif",
                 """
-                Updates the layout of the current world from existing folders and repositories.
+                [World] Updates the layout of the current world from existing folders and repositories.
                 To share this updated layout with others, 'push --stackOnly' must be executed.
                 """,
                 [], [], [] )

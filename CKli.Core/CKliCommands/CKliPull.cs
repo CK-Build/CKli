@@ -16,7 +16,7 @@ sealed class CKliPull : Command
         : base( null,
                 "pull",
                 """
-                Pulls the Stack repository and all Repo's local branches that track a remote branch.
+                [Folders] Pulls the Stack repository and all Repo's local branches that track a remote branch.
                 By default, all remote tags are only "fetched": local tags are preserved. When --with-tags is specified, remote tags overwrite local ones.
                 Use 'ckli tag list' to analyze local/remote and conflicting tags.
                 A merge that conflicts beyond what the plugins align (the package versions) is not merged, unless it is on the branch
@@ -34,7 +34,7 @@ sealed class CKliPull : Command
                     (["--max-dop"], "Limits the parallelism when pulling the repositories."),
                     ([JsonScreen.FlagName], JsonScreen.FlagDescription)
              ],
-                summary: "Pulls the Stack repository and all Repo's local branches that track a remote branch." )
+                summary: "[Folders] Pulls the Stack repository and all Repo's local branches that track a remote branch." )
     {
     }
 

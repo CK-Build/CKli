@@ -14,7 +14,7 @@ sealed class CKliPush : Command
         : base( null,
                 "push",
                 """
-                Pushes the Stack repository and all Repo's local branches that track a remote branch.
+                [Folders] Pushes the Stack repository and all Repo's local branches that track a remote branch.
                 A pull is done before: it must be successful for the actual push to be done.
                 A merge of this pull that conflicts is left in progress on the branch named by --branch (see 'ckli pull').
                 A local branch that a plugin requires (like a Branch Model one) is pushed even if it tracks no remote branch yet.
@@ -30,7 +30,7 @@ sealed class CKliPush : Command
                     (["--max-dop"], "Limits the parallelism when pulling and pushing the repositories."),
                     ([JsonScreen.FlagName], JsonScreen.FlagDescription)
                 ],
-                summary: "Pushes the Stack repository and all Repo's local branches that track a remote branch." )
+                summary: "[Folders] Pushes the Stack repository and all Repo's local branches that track a remote branch." )
     {
     }
 

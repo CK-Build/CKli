@@ -15,7 +15,7 @@ sealed class CKliStatus : Command
         : base( null,
                 "status",
                 """
-                In a stack lists the World's Repos folder, current branch name, remote commit diffs and remote origin url.
+                [Folders] In a stack lists the World's Repos folder, current branch name, remote commit diffs and remote origin url.
                 Outside a stack, lists all the stacks that exist locally.
                 """,
                 [], [],
@@ -25,7 +25,7 @@ sealed class CKliStatus : Command
                     (["--skip-pull-stack"], "Don't update the stack repository."),
                     ([JsonScreen.FlagName], JsonScreen.FlagDescription)
                ],
-                summary: "Lists the World's Repos, or every Stack that exists locally when outside a Stack." )
+                summary: "[Folders] Lists the World's Repos, or every Stack that exists locally when outside a Stack." )
     {
     }
 

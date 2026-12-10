@@ -18,14 +18,14 @@ sealed class CKliRemoteArchive : Command
                 archive ? "remote archive" : "remote unarchive",
                 archive
                     ? """
-                      Archives a remote repository: it becomes read-only on its hosting provider.
+                      [World] Archives a remote repository: it becomes read-only on its hosting provider.
                       A repository of the current World cannot be archived (pushing to it would fail): remove it from
                       the World with 'ckli repo remove <name> --archive'. A repository that is no longer in the World is
                       designated by its url.
                       When the hosting provider cannot archive a repository, this only emits a warning.
                       """
                     : """
-                      Unarchives a remote repository: it can be pushed to again.
+                      [World] Unarchives a remote repository: it can be pushed to again.
                       The repository is a repository of the current World (its name or url) or any url.
                       When the hosting provider cannot archive a repository, this only emits a warning.
                       """,
@@ -35,8 +35,8 @@ sealed class CKliRemoteArchive : Command
                 [],
                 [],
                 summary: archive
-                            ? "Archives a remote repository that is not in the current World."
-                            : "Unarchives a remote repository." )
+                            ? "[World] Archives a remote repository that is not in the current World."
+                            : "[World] Unarchives a remote repository." )
     {
         _archive = archive;
     }

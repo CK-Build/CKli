@@ -13,7 +13,7 @@ sealed class CKliTagList : Command
         : base( null,
                 "tag list",
                 """
-                Lists local tags and/or remote tags from the current Repo or all the Repos.
+                [Folders] Lists local tags and/or remote tags from the current Repo or all the Repos.
                 """,
                 [],
                 [],

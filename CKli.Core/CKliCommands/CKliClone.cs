@@ -71,7 +71,7 @@ sealed class CKliClone : Command
         : base( null,
                 "clone",
                 """
-                Clones a Stack and the repositories of one of its Worlds in the current directory: its default
+                [Anywhere] Clones a Stack and the repositories of one of its Worlds in the current directory: its default
                 World unless --lts-name is specified.
                 The <Reference /> of the cloned world are then cloned next to it (recursively):
                 see --with-ref-clone and --without-ref-clone. A reference that carries a LTSName selects
@@ -89,7 +89,7 @@ sealed class CKliClone : Command
                     (["--with-ref-clone"], "Clones every <Reference />, even the ones with DefaultClone=\"false\"."),
                     (["--without-ref-clone"], "Doesn't clone any <Reference />."),
                 ],
-                summary: "Clones a Stack and the repositories of one of its Worlds in the current directory." )
+                summary: "[Anywhere] Clones a Stack and the repositories of one of its Worlds in the current directory." )
     {
     }
 

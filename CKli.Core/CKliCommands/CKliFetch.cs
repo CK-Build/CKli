@@ -11,7 +11,7 @@ sealed class CKliFetch : Command
         : base( null,
                 "fetch",
                 """
-                Fetches all branches (and optionally tags) from the remote(s).
+                [Folders] Fetches all branches (and optionally tags) from the remote(s).
                 When --with-tags is specified, locally modified tags are lost.
                 """,
                 [],
@@ -22,7 +22,7 @@ sealed class CKliFetch : Command
                     (["--max-dop"], "Limits the parallelism when fetching the repositories."),
                     ([JsonScreen.FlagName], JsonScreen.FlagDescription)
              ],
-                summary: "Fetches all branches (and optionally tags) from the remote(s)." )
+                summary: "[Folders] Fetches all branches (and optionally tags) from the remote(s)." )
     {
     }
 

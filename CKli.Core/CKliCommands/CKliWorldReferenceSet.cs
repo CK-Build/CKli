@@ -15,7 +15,7 @@ sealed class CKliWorldReferenceSet : Command
         : base( null,
                 "world reference set",
                 """
-                Creates or updates a <Reference /> element of the current world: another Stack that this world
+                [World] Creates or updates a <Reference /> element of the current world: another Stack that this world
                 uses and that "ckli clone" clones next to it.
                 Only the attributes named by the option or the flags are changed: "world reference set <url>"
                 on an existing reference leaves its attributes as they are.
