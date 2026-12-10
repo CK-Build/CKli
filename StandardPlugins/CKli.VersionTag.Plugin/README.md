@@ -178,6 +178,7 @@ Per-repo, under that repo's plugin configuration element:
 |---|---|
 | `version bump` | Sets a `+fake` version tag on the repo's root (or `dev/`) branch to retroactively start a new Major.Minor.Patch line above every currently known version, cleaning up now-superseded local builds and higher `+fake` tags first (a pushed one is deleted from the remote: a `+invalid` can't cancel a `+fake`). |
 | `version deprecate` | Marks a published version as `+deprecated` (with an expiration date computed from `--immediate`/`--days`), or only some of its packages (`--package`), and recursively propagates the deprecation to every repo/version in the Stack that (transitively) consumes it. Never the *alive* version of a repository (see below). |
+| `package info` | Displays the published versions of a package, grouped by the repository that produces it (name, url): the state of each version (regular, deprecated until its expiration with its reason, dead), the current version, the tombstones and the `--ci.0` names. |
 | `package deprecate` | Deprecates a package in every published version that produced it (one `version deprecate --package` per version, one propagation, one event). The *alive* version is skipped, and so are the versions in which the package is already deprecated, unless `--allow-update`. |
 
 Both commands take `IActivityMonitor` and `CKliEnv` first, matching the plugin command convention. Selected
@@ -197,6 +198,12 @@ parameters:
   can change, so `--allow-update` still works on an already deprecated package of the current version.
   `--package` (repeatable or comma separated) names packages the version produced: only they are deprecated, the
   release stays a regular one for the others. Naming every produced package is deprecating the whole release.
+- `package info <id or id@version> [--json] [--consumers|-c] [--with-dead-versions]` — runs from anywhere in the
+  World. The dead versions are hidden unless `--with-dead-versions` (or a version is named). `--consumers` lists the
+  releases of the World that consumed each version (directly). With `--json`, the data is `package` and `producers`:
+  `[ { "repo", "url", "versions": [ { "version", "ci0Name", "state" ("regular", "deprecated" or "dead"), "current",
+  "tombstone", "expiration", "reason", "consumers": [ { "repo", "version" } ] } ] } ]` (`consumers` only with
+  `--consumers`).
 - `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update]` — runs from anywhere
   in the World: every published version (CI ones included) of the repository that produced the package gets an entry
   for that package only (the whole release when the package is the only one it produced).

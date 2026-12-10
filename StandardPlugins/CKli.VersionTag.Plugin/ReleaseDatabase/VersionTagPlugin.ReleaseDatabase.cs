@@ -4,6 +4,7 @@ using CKli.BranchModel.Plugin;
 using CKli.Core;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Threading;
 
 namespace CKli.VersionTag.Plugin;
@@ -230,6 +231,22 @@ public sealed partial class VersionTagPlugin
                     }
                 }
                 return consumerInfos;
+            }
+        }
+
+        /// <summary>
+        /// Gets every release that consumed the package instance (directly).
+        /// </summary>
+        /// <param name="monitor">The monitor to use.</param>
+        /// <param name="package">The package instance.</param>
+        /// <returns>The consumers.</returns>
+        public IReadOnlyList<RepoReleaseInfo> GetConsumers( IActivityMonitor monitor, PackageInstance package )
+        {
+            lock( _dbLock )
+            {
+                var consumers = new HashSet<RepoKey>();
+                CollectConsumers( package, consumers );
+                return consumers.Select( c => GetReleasedInfo( monitor, c ) ).ToList();
             }
         }
 
