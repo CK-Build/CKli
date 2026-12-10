@@ -57,12 +57,14 @@ public sealed class RepoReleaseInfo : IEquatable<RepoReleaseInfo>
     public BuildContentInfo Content => _buildContentInfo;
 
     /// <summary>
-    /// Gets the direct producers of this release.
+    /// Gets the direct producers of this release: the releases that produced a package it consumed and that are not
+    /// themselves producers of another of these releases.
     /// </summary>
     public IReadOnlyList<RepoReleaseInfo> DirectProducers => _directProducers;
 
     /// <summary>
-    /// Gets the closure of all producers of this release.
+    /// Gets the closure of all producers of this release: the releases that produced a package it consumed and,
+    /// recursively, their own producers.
     /// </summary>
     public IReadOnlySet<RepoReleaseInfo> AllProducers => _allProducers;
 

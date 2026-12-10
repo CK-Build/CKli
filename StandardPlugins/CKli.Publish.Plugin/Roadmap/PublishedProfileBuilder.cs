@@ -339,12 +339,11 @@ sealed class PublishedProfileBuilder
             var consumers = info.GetAllConsumers( monitor );
             var producers = info.AllProducers;
             Throw.DebugAssert( !consumers.Overlaps( producers ) );
-            // Among the consumers and producers one can find "local/" or "building/" versions, but there should not be
-            // any published one:
-            // - For a consumer it would mean that published packages rely on a non published one.
-            // - For a producer it would mean that the producer's publication was not complete: consumers were missed.
+            // Among the consumers and producers one can find "local/" or "building/" versions. A published producer
+            // is expected (a "local/" release consumes published packages), but there should not be any published
+            // consumer: it would mean that published packages rely on a non published one.
             required.Add( info );
-            foreach( var c in producers.Concat( consumers ) )
+            foreach( var c in producers.Where( p => p.Version.IsBuildingOrLocal() ).Concat( consumers ) )
             {
                 // The consumers of a parent branch's release include the roadmap's own branch releases: they are
                 // not "from other branches". The roadmap's targets are published by the RoadmapPublisher (publishing

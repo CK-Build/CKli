@@ -63,7 +63,8 @@ public sealed partial class VersionTagPlugin
                 BuildContentInfo? content = key.TagCommit.BuildContentInfo;
                 Throw.DebugAssert( "TagCommit is not a +fake.", content != null );
                 var directProducers = new List<RepoReleaseInfo>();
-                var allProducers = new HashSet<RepoReleaseInfo>();
+                // The producers of the producers: a producer that appears here is not a direct one.
+                var transitiveProducers = new HashSet<RepoReleaseInfo>();
                 Dictionary<PackageInstance, RepoKey> producedIndex = EnsureProducedIndex();
                 foreach( var consumed in content.Consumed )
                 {
@@ -71,18 +72,17 @@ public sealed partial class VersionTagPlugin
                     if( producedIndex.TryGetValue( consumed, out RepoKey producerKey ) )
                     {
                         var p = GetReleasedInfo( monitor, producerKey );
-                        directProducers.Add( p );
-                        allProducers.UnionWith( p.AllProducers );
+                        if( !directProducers.Contains( p ) )
+                        {
+                            directProducers.Add( p );
+                            transitiveProducers.UnionWith( p.AllProducers );
+                        }
                     }
                 }
-                for( int i = 0; i < directProducers.Count; i++ )
-                {
-                    var producer = directProducers[i];
-                    if( allProducers.Contains( producer ) )
-                    {
-                        directProducers.RemoveAt( i-- );
-                    }
-                }
+                // The closure: the consumed producers and their own producers.
+                var allProducers = new HashSet<RepoReleaseInfo>( transitiveProducers );
+                allProducers.UnionWith( directProducers );
+                directProducers.RemoveAll( transitiveProducers.Contains );
                 r = new RepoReleaseInfo( this, key, content, directProducers, allProducers );
                 _releaseInfo.Add( key, r );
             }
@@ -205,8 +205,8 @@ public sealed partial class VersionTagPlugin
                 //      <- CK.Monitoring
                 //      <- CK.Core
                 // Here, the single direct consumer of CK-Core is CK.ActivityMonitor.
-                // To evict CK-XXX as a direct consumer, we must first discover CK-Monitoring (that is not itself
-                // a direct consumer of CK-Core).
+                // A consumer that has another consumer among its producers is reached through it: CK-XXX has
+                // CK-ActivityMonitor (and CK-Monitoring) in its AllProducers, it is evicted.
                 // Instead of implementing here the mirror of the RepoReleaseInfo (using the EnsureAllConsumers sets), we use
                 // the AllProducers sets (the "past") to filter the direct consumers (the "future").
                 //
@@ -222,7 +222,7 @@ public sealed partial class VersionTagPlugin
                     {
                         if( i == j ) continue;
                         var other = consumerInfos[j];
-                        if( other == candidate || other.AllProducers.Contains( candidate ) )
+                        if( candidate.AllProducers.Contains( other ) )
                         {
                             consumerInfos.RemoveAt( i-- );
                             break;
