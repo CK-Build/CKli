@@ -204,6 +204,22 @@ public class FileSystemProviderTests
         info.CloneUrl.ShouldBe( "file://" + bareOneStack );
     }
 
+    /// <summary>
+    /// Deleting is idempotent: the release of a repository that doesn't exist doesn't exist either (it used to
+    /// be an "Invalid File System repository path" error).
+    /// </summary>
+    [Test]
+    public async Task deleting_a_release_of_a_missing_repository_succeeds_Async()
+    {
+        var p = GetFileHostingProvider();
+        var repoPath = TestHelper.TestProjectFolder.Combine( "Remotes/No/Such/Repository" );
+        using( TestHelper.Monitor.CollectEntries( out var entries ) )
+        {
+            (await p.DeleteReleaseAsync( TestHelper.Monitor, repoPath, repoPath.Combine( "Releases/v1.0.0" ) )).ShouldBeTrue();
+            entries.ShouldBeEmpty();
+        }
+    }
+
     [Test]
     public async Task creating_repo_folder_must_not_exist_Async()
     {

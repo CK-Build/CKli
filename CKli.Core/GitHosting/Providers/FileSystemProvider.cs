@@ -380,6 +380,12 @@ sealed class FileSystemProvider : GitHostingProvider
     {
         try
         {
+            if( !Directory.Exists( repoPath ) )
+            {
+                // Idempotent: the release of a repository that doesn't exist doesn't exist either.
+                monitor.Trace( $"Delete succeeds: repository doesn't exist at '{repoPath}'." );
+                return Task.FromResult( true );
+            }
             if( !CheckReleasePaths( monitor, repoPath, releaseId, releaseMustExist: false ) )
             {
                 return Task.FromResult( false );
