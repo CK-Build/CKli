@@ -73,7 +73,9 @@ public sealed partial class VersionTagPlugin
                                               [Description("Apply the deprecation immediately. This flag excludes --days.")]
                                               bool immediate = false,
                                               [Description("Allow the deprecated tag to already exist and updates it (must not already be expired).")]
-                                              bool allowUpdate = false )
+                                              bool allowUpdate = false,
+                                              [Description("Displays what would be deprecated (the whole propagation) without changing anything.")]
+                                              bool dryRun = false )
     {
         // A package instance ("Id@Version") is not a version of the current repository.
         int idxAt = version.IndexOf( '@' );
@@ -178,7 +180,7 @@ public sealed partial class VersionTagPlugin
         {
             return false;
         }
-        return await DeprecateAsync( monitor, context, [(tagCommit, packages)], reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+        return await DeprecateAsync( monitor, context, [(tagCommit, packages)], reason, daysDelay, allowUpdate, dryRun: dryRun ).ConfigureAwait( false );
     }
 
     /// <summary>
@@ -200,7 +202,9 @@ public sealed partial class VersionTagPlugin
                                               [Description("Apply the deprecation immediately. This flag excludes --days.")]
                                               bool immediate = false,
                                               [Description("Updates the versions in which the package is already deprecated (unless expired).")]
-                                              bool allowUpdate = false )
+                                              bool allowUpdate = false,
+                                              [Description("Displays what would be deprecated (the whole propagation) without changing anything.")]
+                                              bool dryRun = false )
     {
         if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay ) )
         {
@@ -240,7 +244,7 @@ public sealed partial class VersionTagPlugin
             monitor.Info( ScreenType.ScreenTag, $"No published version of package '{packageId}' to deprecate." );
             return true;
         }
-        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate, dryRun: dryRun ).ConfigureAwait( false );
     }
 
     /// <summary>
@@ -263,14 +267,16 @@ public sealed partial class VersionTagPlugin
                                              [Description("Apply the deprecation immediately. This flag excludes --days.")]
                                              bool immediate = false,
                                              [Description("Allow the deprecated tags to already exist and updates them (must not already be expired).")]
-                                             bool allowUpdate = false )
+                                             bool allowUpdate = false,
+                                             [Description("Displays what would be deprecated (the whole propagation) without changing anything.")]
+                                             bool dryRun = false )
     {
         var branch = _branchModel.BranchNamespace.FindRequired( monitor, _branchModel.BranchNamespace.RemoveDevPrefix( branchName, out _ ) );
         if( branch == null )
         {
             return false;
         }
-        return await DeprecateBranchAsync( monitor, context, branch, reason, days, immediate, allowUpdate ).ConfigureAwait( false );
+        return await DeprecateBranchAsync( monitor, context, branch, reason, days, immediate, allowUpdate, dryRun ).ConfigureAwait( false );
     }
 
     async Task<bool> DeprecateBranchAsync( IActivityMonitor monitor,
@@ -279,7 +285,8 @@ public sealed partial class VersionTagPlugin
                                            string? reason,
                                            string? days,
                                            bool immediate,
-                                           bool allowUpdate )
+                                           bool allowUpdate,
+                                           bool dryRun )
     {
         if( branch.VersionKind == CSVersionKind.Stable )
         {
@@ -316,8 +323,8 @@ public sealed partial class VersionTagPlugin
             monitor.Info( ScreenType.ScreenTag, $"No published version of branch '{branch.Name}' to deprecate." );
             return true;
         }
-        monitor.Info( ScreenType.ScreenTag, $"Deprecating {roots.Count} version(s) of branch '{branch.Name}'." );
-        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+        monitor.Info( ScreenType.ScreenTag, $"{(dryRun ? "Would deprecate" : "Deprecating")} {roots.Count} version(s) of branch '{branch.Name}'." );
+        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate, dryRun: dryRun ).ConfigureAwait( false );
     }
 
     static bool TryGetDaysDelay( IActivityMonitor monitor, string? days, bool immediate, out int daysDelay )
@@ -353,7 +360,8 @@ public sealed partial class VersionTagPlugin
                                      string? reason,
                                      int daysDelay,
                                      bool allowUpdate,
-                                     IReadOnlyDictionary<TagCommit, string>? rootReasons = null )
+                                     IReadOnlyDictionary<TagCommit, string>? rootReasons = null,
+                                     bool dryRun = false )
     {
         // Now, lets start by building the version database.
         var releaseDatabase = EnsureDatabase( monitor );
@@ -382,7 +390,7 @@ public sealed partial class VersionTagPlugin
             //  - And that it appears in the PersistentDeferredPushRefSpecs ("+refs/tags/...").
             //  - And if the release is dead, the version tag appears in the PersistentDeferredPushRefSpecs (in order to remove it ":refs/tags/...").
             // These are persistent: the deprecation is locally complete, if the push below fails, the next push publishes it.
-            var entry = EnsureRootDeprecatedTag( monitor, tagCommit, packages, rootReasons?.GetValueOrDefault( tagCommit ) ?? reason, daysDelay, allowUpdate );
+            var entry = EnsureRootDeprecatedTag( monitor, tagCommit, packages, rootReasons?.GetValueOrDefault( tagCommit ) ?? reason, daysDelay, allowUpdate, dryRun );
             if( entry == null )
             {
                 success = false;
@@ -397,7 +405,14 @@ public sealed partial class VersionTagPlugin
                                                    deprecated,
                                                    path: [ToPathText( releaseInfo, packages )],
                                                    entry.DaysDelay,
-                                                   entry.Expiration );
+                                                   entry.Expiration,
+                                                   dryRun );
+        }
+        if( dryRun )
+        {
+            // Nothing has been written: nothing to push, to mirror or to clean.
+            DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed: true, mirrored: true, dryRun: true );
+            return success;
         }
         bool pushed = true;
         using( monitor.OpenInfo( $"Pushing tags creation (and suppression if any) to remote origin repositories." ) )
@@ -416,7 +431,7 @@ public sealed partial class VersionTagPlugin
             mirrored = await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false );
             success &= mirrored;
         }
-        DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed, mirrored );
+        DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed, mirrored, dryRun: false );
         // An immediate deprecation is cleaned now (the profiles have been handled by the event).
         if( success && firstEntry != null && firstEntry.HasExpired )
         {
@@ -437,15 +452,31 @@ public sealed partial class VersionTagPlugin
                                            int stoppedCount,
                                            bool success,
                                            bool pushed,
-                                           bool mirrored )
+                                           bool mirrored,
+                                           bool dryRun )
     {
         if( firstEntry == null )
         {
-            if( !success ) monitor.Warn( ScreenType.ScreenTag, "Deprecation: nothing has been deprecated." );
+            if( !success ) monitor.Warn( ScreenType.ScreenTag, $"Deprecation: nothing {(dryRun ? "would be" : "has been")} deprecated." );
             return;
         }
         var b = new StringBuilder();
         int repoCount = deprecated.Select( d => d.Release.Repo ).Distinct().Count();
+        if( dryRun )
+        {
+            b.Append( $"Dry run: {deprecated.Count} release(s) in {repoCount} repositor{(repoCount > 1 ? "ies" : "y")} would be deprecated" );
+            b.Append( firstEntry.HasExpired
+                        ? ", already expired: their version tags would be removed and their packages deleted from the feeds."
+                        : $", expiring on {firstEntry.Expiration:yyyy-MM-dd}." );
+            if( stoppedCount > 0 )
+            {
+                b.AppendLine().Append( $"  - The propagation would stop at {stoppedCount} release(s) that can't be deprecated (see the warnings above)." );
+            }
+            b.AppendLine().Append( "Nothing has been changed." );
+            if( success ) monitor.Info( ScreenType.ScreenTag, b.ToString() );
+            else monitor.Warn( ScreenType.ScreenTag, b.ToString() );
+            return;
+        }
         b.Append( $"Deprecation: {deprecated.Count} release(s) in {repoCount} repositor{(repoCount > 1 ? "ies" : "y")} deprecated" );
         if( firstEntry.HasExpired )
         {
@@ -492,7 +523,8 @@ public sealed partial class VersionTagPlugin
                                                                ImmutableArray<string> packages,
                                                                string? reason,
                                                                int daysDelay,
-                                                               bool allowUpdate )
+                                                               bool allowUpdate,
+                                                               bool dryRun = false )
     {
         Throw.DebugAssert( "We used GetWithoutIssue and existing is not a +fake.", existing.BuildContentInfo != null );
         var info = existing.DeprecatedInfo;
@@ -553,20 +585,27 @@ public sealed partial class VersionTagPlugin
                                           packages );
         }
         var newInfo = info?.SetEntry( entry ) ?? new DeprecatedTagInfo( existing.BuildContentInfo, [entry] );
-        return WriteDeprecatedTag( monitor, existing, newInfo ) ? entry : null;
+        return WriteDeprecatedTag( monitor, existing, newInfo, dryRun ) ? entry : null;
     }
 
     /// <summary>
     /// Writes (creates or updates) the "+deprecated" tag of a release and, when the release is dead, removes its
     /// regular version tag. Both are pushed by the persistent deferred push ref specs.
     /// </summary>
-    static bool WriteDeprecatedTag( IActivityMonitor monitor, TagCommit existing, DeprecatedTagInfo info )
+    static bool WriteDeprecatedTag( IActivityMonitor monitor, TagCommit existing, DeprecatedTagInfo info, bool dryRun = false )
     {
         var repo = existing.Repo;
         bool isNew = existing.DeprecatedTag == null;
         // A release whose base is a "+fake" is published under its "--ci.0" name only.
         var name = existing.DeprecatedTag?.FriendlyName
                    ?? (existing.IsFakeVersion ? $"v{existing.CI0Version}+deprecated" : $"v{existing.Version}+deprecated");
+        if( dryRun )
+        {
+            // Nothing is written: the propagation doesn't read back what it writes (it never visits a release twice).
+            var expired = info.HasExpired ? " (expired: its version tags would be removed)" : "";
+            monitor.Info( ScreenType.ScreenTag, $"Would {(isNew ? "create" : "update")} '{name}' in '{repo.DisplayPath}'{expired}." );
+            return true;
+        }
         var tag = repo.GitRepository.Repository.Tags.Add( name,
                                                           existing.Commit,
                                                           repo.GitRepository.Committer,
@@ -615,7 +654,8 @@ public sealed partial class VersionTagPlugin
                                      List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
                                      List<string> path,
                                      int daysDelay,
-                                     DateOnly expiration )
+                                     DateOnly expiration,
+                                     bool dryRun )
     {
         // The "--ci.0" name of the release is the same build: its consumers are reached too.
         var tc = origin.TagCommit;
@@ -626,7 +666,7 @@ public sealed partial class VersionTagPlugin
             {
                 deprecated.Add( (ci0, originPackages) );
                 path.Add( ToPathText( ci0, originPackages ) );
-                if( !EnsureImpliedDeprecatedTag( monitor, ci0, originPackages, visited, deprecated, path, daysDelay, expiration ) ) return false;
+                if( !EnsureImpliedDeprecatedTag( monitor, ci0, originPackages, visited, deprecated, path, daysDelay, expiration, dryRun ) ) return false;
                 path.RemoveAt( path.Count - 1 );
             }
         }
@@ -638,13 +678,13 @@ public sealed partial class VersionTagPlugin
                             ? originPackages
                             : originPackages.Where( p => ci.Content.Produced.Contains( p, StringComparer.OrdinalIgnoreCase ) ).ToImmutableArray();
             if( packages.IsEmpty && !originPackages.IsDefaultOrEmpty ) continue;
-            if( !DeprecateImpact( monitor, ci, packages, visited, deprecated, path, daysDelay, expiration ) ) return false;
+            if( !DeprecateImpact( monitor, ci, packages, visited, deprecated, path, daysDelay, expiration, dryRun ) ) return false;
         }
         // The consumers of the deprecated packages are deprecated as a whole: their content doesn't say which of
         // their own packages use the deprecated ones.
         foreach( var impact in origin.GetDirectConsumers( monitor, originPackages ) )
         {
-            if( !DeprecateImpact( monitor, impact, ImmutableArray<string>.Empty, visited, deprecated, path, daysDelay, expiration ) ) return false;
+            if( !DeprecateImpact( monitor, impact, ImmutableArray<string>.Empty, visited, deprecated, path, daysDelay, expiration, dryRun ) ) return false;
         }
         return true;
     }
@@ -656,7 +696,8 @@ public sealed partial class VersionTagPlugin
                           List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
                           List<string> path,
                           int daysDelay,
-                          DateOnly expiration )
+                          DateOnly expiration,
+                          bool dryRun )
     {
         if( !visited.Add( impact ) )
         {
@@ -710,7 +751,8 @@ public sealed partial class VersionTagPlugin
             if( existingEntry.Expiration > expiration
                 && !WriteDeprecatedTag( monitor,
                                         tagCommit,
-                                        tagInfo!.SetEntry( new DeprecationEntry( expiration, existingEntry.DaysDelay, existingEntry.Reason, packages ) ) ) )
+                                        tagInfo!.SetEntry( new DeprecationEntry( expiration, existingEntry.DaysDelay, existingEntry.Reason, packages ) ),
+                                        dryRun ) )
             {
                 return false;
             }
@@ -722,14 +764,15 @@ public sealed partial class VersionTagPlugin
             var entry = new DeprecationEntry( expiration, daysDelay < 0 ? 0 : daysDelay, reason, packages );
             if( !WriteDeprecatedTag( monitor,
                                      tagCommit,
-                                     tagInfo?.SetEntry( entry ) ?? new DeprecatedTagInfo( tagCommit.BuildContentInfo, [entry] ) ) )
+                                     tagInfo?.SetEntry( entry ) ?? new DeprecatedTagInfo( tagCommit.BuildContentInfo, [entry] ),
+                                     dryRun ) )
             {
                 return false;
             }
         }
         deprecated.Add( (impact, packages) );
         path.Add( ToPathText( impact, packages ) );
-        if( !EnsureImpliedDeprecatedTag( monitor, impact, packages, visited, deprecated, path, daysDelay, expiration ) )
+        if( !EnsureImpliedDeprecatedTag( monitor, impact, packages, visited, deprecated, path, daysDelay, expiration, dryRun ) )
         {
             return false;
         }

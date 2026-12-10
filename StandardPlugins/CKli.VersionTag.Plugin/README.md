@@ -86,7 +86,7 @@ Global, on the `<VersionTag>` element under the World's `<Plugins>`:
 **The deprecation policy** is World-wide: there is none until a `Keep*` attribute deprecates something. It never
 selects the current version, a stable version, or a version that a living release (not deprecated, not selected)
 consumes: that one is kept until its consumers move on. It runs in `ckli version cleanup` (unless `--no-policy`;
-`--dry-run` lists what it would deprecate, rule by rule) and after a successful `publish --regular` (on the published
+`--dry-run` lists what it would deprecate, rule by rule, and the propagation of these deprecations) and after a successful `publish --regular` (on the published
 repositories and the published branch's versions). The reason recorded in the tag is "Deprecation policy: <rule>.".
 
 These attributes are *plugin attributes*: `ckli plugin info` describes their current value and
@@ -201,7 +201,7 @@ parameters:
 
 - `version bump <version>` — `version` must be a stable `Major.Minor.Patch` (no prerelease/build metadata), greater
   than every existing non-fake, non-local version and within `[InfVersion, SupVersion[`.
-- `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--package|-p <ids>] [--allow-update]` — `--days`/`--immediate`
+- `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--package|-p <ids>] [--allow-update] [--dry-run]` — `--days`/`--immediate`
   are mutually exclusive when creating; `--allow-update` is required to edit an existing, non-expired `+deprecated`
   tag. The packages of the repository's **current** version (`VersionTagInfo.CurrentStable`: the top stable that
   was actually published — `HotZone.LastStable`, or the published stable below it when that one is, or carries, a
@@ -225,9 +225,17 @@ parameters:
   on the World's NuGet feeds (network). The versions are grouped by the nuspec's repository url; in JSON these
   producers have `"external": true` and a `null` repo, and each version has `consumed`, `cached`, `feeds` and the
   nuspec metadata instead of a state. A package found nowhere is an error.
-- `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update]` — runs from anywhere
+- `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update] [--dry-run]` — runs from anywhere
   in the World: every published version (CI ones included) of the repository that produced the package gets an entry
   for that package only (the whole release when the package is the only one it produced).
+- The three deprecation commands (`version deprecate`, `branch deprecate`, `package deprecate`) take `--dry-run`: the
+  whole propagation is computed and displayed ("Would create 'v1.0.0+deprecated' in 'X'", with the version tags that
+  an expired deprecation removes), and nothing is written, pushed or cleaned. The impact of a deprecation can be
+  huge: deprecating a widely consumed release reaches every release that consumes it, transitively.
+- A deprecation ends with a summary: the releases deprecated (and in how many repositories), their expiration, where
+  the propagation stopped and whether the tags have been pushed. The cleanup (`version cleanup`, and the one that
+  follows an `--immediate` deprecation) ends with its own: the releases cleaned, the ones left expiring and why (a
+  feed that refuses more deletions for now, or errors) with the command that finishes the job.
 
 Note: the day-to-day raw tag transport commands (`tag list`, `tag fetch`, `tag pull`, `tag push`, `tag delete`) live
 in **CKli.Core**, not in this plugin — VersionTag.Plugin only reasons about tags once they're present locally.

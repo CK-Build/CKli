@@ -232,13 +232,14 @@ public sealed partial class VersionTagPlugin
             The deprecation policy {(dryRun ? "would deprecate" : "deprecates")} {selected.Count} version(s) for {policy.Days} days:
             {lines.Concatenate( Environment.NewLine )}
             """ );
-        if( dryRun ) return true;
+        // A dry run displays the whole propagation of these deprecations.
         return await DeprecateAsync( monitor,
                                      context,
                                      selected.Keys.Select( tc => (tc, ImmutableArray<string>.Empty) ).ToList(),
                                      "Deprecation policy.",
                                      policy.Days,
                                      allowUpdate: false,
-                                     selected ).ConfigureAwait( false );
+                                     selected,
+                                     dryRun ).ConfigureAwait( false );
     }
 }
