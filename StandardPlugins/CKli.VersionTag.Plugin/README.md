@@ -198,12 +198,18 @@ parameters:
   can change, so `--allow-update` still works on an already deprecated package of the current version.
   `--package` (repeatable or comma separated) names packages the version produced: only they are deprecated, the
   release stays a regular one for the others. Naming every produced package is deprecating the whole release.
-- `package info <id or id@version> [--json] [--consumers|-c] [--with-dead-versions]` — runs from anywhere in the
+- `package info <id or id@version> [--json] [--consumers|-c] [--with-dead-versions] [--feeds]` — runs from anywhere in the
   World. The dead versions are hidden unless `--with-dead-versions` (or a version is named). `--consumers` lists the
   releases of the World that consumed each version (directly). With `--json`, the data is `package` and `producers`:
   `[ { "repo", "url", "versions": [ { "version", "ci0Name", "state" ("regular", "deprecated" or "dead"), "current",
   "tombstone", "expiration", "reason", "consumers": [ { "repo", "version" } ] } ] } ]` (`consumers` only with
   `--consumers`).
+  A package that the World doesn't produce is **external**: its versions are the ones consumed by the World's
+  releases and the ones in the NuGet global cache, with the metadata of their `.nuspec` (repository url and commit,
+  project url, authors, description; `NuGetHelper.Cache.ReadNuspecMetadata`). `--feeds` adds the versions published
+  on the World's NuGet feeds (network). The versions are grouped by the nuspec's repository url; in JSON these
+  producers have `"external": true` and a `null` repo, and each version has `consumed`, `cached`, `feeds` and the
+  nuspec metadata instead of a state. A package found nowhere is an error.
 - `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update]` — runs from anywhere
   in the World: every published version (CI ones included) of the repository that produced the package gets an entry
   for that package only (the whole release when the package is the only one it produced).
