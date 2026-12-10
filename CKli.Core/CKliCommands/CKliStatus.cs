@@ -20,7 +20,7 @@ sealed class CKliStatus : Command
                 """,
                 [], [],
                 [
-                    (["--by-branch,-b"], "Group by current branch names."),
+                    (["--by-branch", "-b"], "Group by current branch names."),
                     (["--all"], "Lists all the Repos of the current World (even if current path is in a Repo)."),
                     (["--skip-pull-stack"], "Don't update the stack repository."),
                     ([JsonScreen.FlagName], JsonScreen.FlagDescription)
