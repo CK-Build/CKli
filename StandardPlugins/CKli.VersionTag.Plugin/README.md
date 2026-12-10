@@ -74,9 +74,22 @@ Global, on the `<VersionTag>` element under the World's `<Plugins>`:
 |---|---|
 | `AutoFixRemovableTag` (bool, default `false`) | If true, tags identified as safely removable (superseded, duplicated, resolved by a `+invalid`, ...) are deleted locally as soon as they are discovered, instead of only being reported as an issue. |
 | `RemoveUselessFakeTag` (bool, default `false`) | If true, a `+fake` tag whose real version has since been published is deleted locally instead of kept around. |
+| `DeprecationPolicyEnabled` (bool, default `true`) | `false` disables the deprecation policy temporarily, without losing its settings. |
+| `DeprecationDays` (int, default 30) | The delay of the deprecations that the policy creates. |
+| `KeepSupersededCI` (bool, default `true`) | `false`: the policy deprecates the CI builds whose base version is published (`v1.0.1--ci.*` once `v1.0.1` exists). |
+| `KeepLastCICount` (int, no default) | Per CI line (the CI builds of a base version), only the last N builds are kept. |
+| `KeepLastCIDays` (int, no default) | Per CI line, the builds younger than D days are kept. With `KeepLastCICount`, a build is kept if either keeps it. |
+| `KeepSupersededPrerelease` (bool, default `true`) | `false`: the policy deprecates the prereleases (and their CI builds) when a greater stable version is published. |
+| `KeepClosedBranchVersions` (bool, default `true`) | `false`: the policy deprecates the versions of a branch line that is no longer in the Branch Model. |
 | `<Packages><Package Name="..." Version="..."/></Packages>` | World-wide declared **version bounds** for packages that are consumed but not produced by any repo in the Stack (external dependencies). The `Name` is an exact package identifier, or one with `*` wildcards that covers a family. Exposed via `GetPackagesConfiguration` as a `PackageBounds`. |
 
-The two booleans are *plugin attributes*: `ckli plugin info` describes their current value and
+**The deprecation policy** is World-wide: there is none until a `Keep*` attribute deprecates something. It never
+selects the current version, a stable version, or a version that a living release (not deprecated, not selected)
+consumes: that one is kept until its consumers move on. It runs in `ckli version cleanup` (unless `--no-policy`;
+`--dry-run` lists what it would deprecate, rule by rule) and after a successful `publish --regular` (on the published
+repositories and the published branch's versions). The reason recorded in the tag is "Deprecation policy: <rule>.".
+
+These attributes are *plugin attributes*: `ckli plugin info` describes their current value and
 [`ckli plugin set RemoveUselessFakeTag true`](../../CKli.Core/CKliCommands/README.md#plugin-set-name-value)
 (or `ckli plugin unset RemoveUselessFakeTag`) writes them without editing this file by hand. The
 `<Packages>` element has no such support: it must be edited in the World definition file.

@@ -15,7 +15,8 @@ public sealed partial class VersionTagPlugin
     /// Cleans the expired deprecations of the World.
     /// </summary>
     [Description( """
-        Cleans the expired deprecations of the World: their packages are deleted from the World's NuGet feeds (the ones that
+        Applies the deprecation policy of the World (the "Keep*" attributes of the VersionTag plugin), unless --no-policy,
+        then cleans the expired deprecations of the World: their packages are deleted from the World's NuGet feeds (the ones that
         could have received them) and from the NuGet global cache; when the whole release has expired, its local artifacts
         and its release on the Git provider are deleted too. The "+deprecated" tag then records the cleanup ("Cleaned:"):
         the packages are dead. A failure leaves the deprecation expiring: run the command again.
@@ -23,10 +24,16 @@ public sealed partial class VersionTagPlugin
     [CommandPath( "version cleanup" )]
     public async Task<bool> VersionCleanup( IActivityMonitor monitor,
                                             CKliEnv context,
-                                            [Description( "Displays what would be cleaned without doing it." )]
-                                            bool dryRun = false )
+                                            [Description( "Displays what would be deprecated and cleaned without doing it." )]
+                                            bool dryRun = false,
+                                            [Description( "Doesn't apply the deprecation policy: only cleans the expired deprecations." )]
+                                            bool noPolicy = false )
     {
         if( !TryGetAllWithoutIssue( monitor, out var allInfos ) )
+        {
+            return false;
+        }
+        if( !noPolicy && !await ApplyDeprecationPolicyAsync( monitor, context, allInfos, filter: null, dryRun ).ConfigureAwait( false ) )
         {
             return false;
         }
@@ -42,17 +49,29 @@ public sealed partial class VersionTagPlugin
     /// </summary>
     /// <param name="monitor">The monitor to use.</param>
     /// <param name="context">The CKli context.</param>
-    /// <param name="repos">The published repositories.</param>
+    /// <param name="published">The published repositories and their published version.</param>
     /// <param name="branch">The published branch.</param>
     /// <returns>The awaitable.</returns>
     public async Task CleanupAfterPublishAsync( IActivityMonitor monitor,
                                                 CKliEnv context,
-                                                IEnumerable<Repo> repos,
+                                                IReadOnlyDictionary<Repo, SVersion> published,
                                                 BranchModel.Plugin.BranchName branch )
     {
+        var repos = published.Keys;
         bool isStable = branch.VersionKind == CSVersionKind.Stable;
-        var releases = repos.Distinct()
-                            .SelectMany( r => Get( monitor, r ).AllTagCommits )
+        var infos = repos.Distinct().Select( r => Get( monitor, r ) ).ToList();
+        try
+        {
+            if( !await ApplyDeprecationPolicyAsync( monitor, context, infos, isStable ? null : branch.Match, dryRun: false, published ).ConfigureAwait( false ) )
+            {
+                monitor.Warn( ScreenType.ScreenTag, "The publication succeeded but the deprecation policy failed: run 'ckli version cleanup'." );
+            }
+        }
+        catch( Exception ex )
+        {
+            monitor.Warn( "While applying the deprecation policy.", ex );
+        }
+        var releases = infos.SelectMany( i => i.AllTagCommits )
                             .Where( tc => tc.DeprecatedInfo != null
                                           && tc.DeprecatedInfo.Entries.Any( e => e.IsExpiring )
                                           && (isStable || branch.Match( tc.IsFakeVersion ? tc.CI0Version! : tc.Version )) )

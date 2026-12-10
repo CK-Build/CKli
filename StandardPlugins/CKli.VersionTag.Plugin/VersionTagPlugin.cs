@@ -87,6 +87,7 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                                    .Box( marginLeft: 1 ) );
         }
         e.AddMessage( PrimaryPluginContext, message );
+        AddDeprecationPolicyInfo( e );
     }
 
     /// <inheritdoc />
@@ -103,6 +104,10 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
         else if( attributeName.Equals( XNames.RemoveUselessFakeTag.LocalName, StringComparison.OrdinalIgnoreCase ) )
         {
             result = PrimaryPluginContext.Configuration.SetBooleanAttribute( monitor, XNames.RemoveUselessFakeTag, attributeValue );
+        }
+        else
+        {
+            result = OnDeprecationPolicySet( monitor, attributeName, attributeValue );
         }
         return Task.FromResult( result );
     }

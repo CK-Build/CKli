@@ -325,7 +325,8 @@ public sealed partial class VersionTagPlugin
                                      IReadOnlyList<(TagCommit TagCommit, ImmutableArray<string> Packages)> roots,
                                      string? reason,
                                      int daysDelay,
-                                     bool allowUpdate )
+                                     bool allowUpdate,
+                                     IReadOnlyDictionary<TagCommit, string>? rootReasons = null )
     {
         // Now, lets start by building the version database.
         var releaseDatabase = EnsureDatabase( monitor );
@@ -354,7 +355,7 @@ public sealed partial class VersionTagPlugin
             //  - And that it appears in the PersistentDeferredPushRefSpecs ("+refs/tags/...").
             //  - And if the release is dead, the version tag appears in the PersistentDeferredPushRefSpecs (in order to remove it ":refs/tags/...").
             // These are persistent: the deprecation is locally complete, if the push below fails, the next push publishes it.
-            var entry = EnsureRootDeprecatedTag( monitor, tagCommit, packages, reason, daysDelay, allowUpdate );
+            var entry = EnsureRootDeprecatedTag( monitor, tagCommit, packages, rootReasons?.GetValueOrDefault( tagCommit ) ?? reason, daysDelay, allowUpdate );
             if( entry == null )
             {
                 success = false;
