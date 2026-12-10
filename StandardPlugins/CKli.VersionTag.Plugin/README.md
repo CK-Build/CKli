@@ -187,12 +187,14 @@ parameters:
   than every existing non-fake, non-local version and within `[InfVersion, SupVersion[`.
 - `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--package|-p <ids>] [--allow-update]` — `--days`/`--immediate`
   are mutually exclusive when creating; `--allow-update` is required to edit an existing, non-expired `+deprecated`
-  tag. The version must not be the repository's **alive** version (`VersionTagInfo.AliveStable`: the top stable that
+  tag. The packages of the repository's **current** version (`VersionTagInfo.CurrentStable`: the top stable that
   was actually published — `HotZone.LastStable`, or the published stable below it when that one is, or carries, a
-  `+fake`). Deprecating it would leave the repository with nothing usable at all: publish a replacement first, and the
-  previous version is then no longer alive. This guards the *creation* of a deprecation only — a deprecation is
-  irreversible, only its expiration can change, so `--allow-update` still works on an alive version that already
-  carries a `+deprecated` tag (a state only a manual tag edit can produce).
+  `+fake`) can't be deprecated, unless they are tombstones: deprecating them would leave the repository with nothing
+  usable at all. Publish a replacement first (the previous version is then no longer the current one), or retire the
+  projects and publish their tombstones. The tombstones are known through `TombstoneDetector` (an
+  `ITombstoneDetector` that the HotZone plugin registers: without it, nothing of the current version can be
+  deprecated). This guards the *creation* of a deprecation only — a deprecation is irreversible, only its expiration
+  can change, so `--allow-update` still works on an already deprecated package of the current version.
   `--package` (repeatable or comma separated) names packages the version produced: only they are deprecated, the
   release stays a regular one for the others. Naming every produced package is deprecating the whole release.
 - `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update]` — runs from anywhere
@@ -474,7 +476,7 @@ What the propagation reaches from a deprecated release:
   A consumer is deprecated as a whole: its `BuildContentInfo` doesn't say which of its own packages use the
   deprecated ones. Its reason names the path: `Deprecated by X-Libs/1.0.1 (Lib.B)`.
 
-The propagation obeys the same alive-version rule as its root: a consumer whose **alive** version still consumes the
+The propagation obeys the same current-version rule as its root: a consumer whose **current** version still consumes the
 deprecated one is left alone, with a warning, and the walk stops there and on that repository's own consumers — the
 same warn-and-stop treatment as a consumer whose version tag is missing or is a `+fake`. That repository must publish
 a replacement first; the deprecation can then be replayed.

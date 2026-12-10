@@ -171,17 +171,18 @@ public sealed partial class VersionTagInfo : RepoInfo
     }
 
     /// <summary>
-    /// Gets the "alive" version: the stable version that this repository currently offers to its consumers.
+    /// Gets the current version: the stable version that this repository currently offers to its consumers.
+    /// Its packages can't be deprecated, unless they are tombstones (see <see cref="ITombstoneDetector"/>).
     /// <para>
     /// This is the <see cref="HotZoneInfo.LastStable"/> when it is a published version. When the LastStable
     /// is (or carries) a "+fake", nothing has been published for it yet - a fake announces a version to be
-    /// produced - so the alive version is the published stable version below it.
+    /// produced - so the current version is the published stable version below it.
     /// </para>
     /// <para>
     /// This is null when this repository has never published a stable version.
     /// </para>
     /// </summary>
-    public TagCommit? AliveStable
+    public TagCommit? CurrentStable
     {
         get
         {

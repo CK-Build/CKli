@@ -256,7 +256,7 @@ public sealed partial class HotZonePlugin
         {
             if( repoProjects[r].Where( IsPackable ).All( p => gone.Contains( p ) ) )
             {
-                plan.Add( (0, $"Warning: every package of '{r.DisplayPath}' is retired: once its tombstones are published, the repository has nothing left to publish: deprecate its previous versions ('ckli version deprecate'), then remove it ('ckli repo remove').") );
+                plan.Add( (0, $"Warning: every package of '{r.DisplayPath}' is retired: once its tombstones are published, the repository has nothing left to publish: deprecate all its versions ('ckli version deprecate', the tombstones' one included), then remove it once they are dead ('ckli repo remove').") );
             }
         }
         if( dryRun )

@@ -304,19 +304,20 @@ with the loaded Repo, see [the command](../../CKli.Core/CKliCommands/README.md#r
 
 1. It fetches the repository's version tags first: a version published (or deprecated) from another clone must be seen.
 2. `HotZonePlugin.GetAliveVersions` reads the `VersionTagInfo` (never the raw tags): the **alive versions** are the
-   published ones (neither `local/` nor `building/`, not `+fake`), not `+deprecated`, that produced at least one package
-   that is not a tombstone. A release produced tombstones when, in its tagged commit, the project of the package is one
-   (the same test as "a tombstone is published once" above): the tombstones' Major is never alive. The CI versions are
-   alive like the others: they are published packages. The Inf/Sup version bounds of the repository apply: a version outside of
-   them belongs to another World (a LTS one).
+   published ones (neither `local/` nor `building/`, not `+fake`) that produced at least one package that is not
+   **dead**: deprecated and expired. A deprecation that has not expired is not enough, and the tombstones must die like
+   the others. The CI versions are alive like the others: they are published packages. The Inf/Sup version bounds of
+   the repository apply: a version outside of them belongs to another World (a LTS one).
 3. When the version tags have issues while the repository has published versions, the alive versions can't be reliably
    determined: the removal is refused.
 
-The alive versions are listed with their packages and what to do. The current version (`VersionTagInfo.AliveStable`)
-can't be deprecated: when it is alive, its projects must be retired and the tombstones published first. The others are
-deprecated with `ckli version deprecate`. The removal is refused unless `--allow-alive-versions` is specified, which
-turns the refusals into warnings. So the end of a repository is: `project retire` (every project), build and publish
-the tombstones, `version deprecate` the previous versions, `repo remove`.
+The alive versions are listed with their packages (marked as tombstones, and with the day they die when they are
+deprecated) and what to do. Only the tombstones of the current version (`VersionTagInfo.CurrentStable`) can be
+deprecated: this plugin is the `VersionTagPlugin.TombstoneDetector` (a release produced a tombstone when, in its tagged
+commit, the project of the package is one: the same test as "a tombstone is published once" above). The removal is
+refused unless `--allow-alive-versions` is specified, which turns the refusals into warnings. So the end of a
+repository is: `project retire` (every project), build and publish the tombstones, deprecate every version (the
+current one included, it only produced tombstones), wait for the expirations (or `--immediate`), `repo remove`.
 
 ## Plugin wiring
 

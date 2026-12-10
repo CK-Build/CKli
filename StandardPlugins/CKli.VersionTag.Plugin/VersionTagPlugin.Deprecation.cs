@@ -31,6 +31,25 @@ public sealed partial class VersionTagPlugin
     public PerfectEvent<VersionDeprecatedEventArgs> VersionDeprecated => _versionDeprecated.PerfectEvent;
 
     /// <summary>
+    /// Gets or sets the detector of the tombstones: the packages of the <see cref="VersionTagInfo.CurrentStable"/>
+    /// that can be deprecated. Without it, no package of the current version can be deprecated.
+    /// </summary>
+    public ITombstoneDetector? TombstoneDetector { get; set; }
+
+    /// <summary>
+    /// Gets the packages of the current version that can't be deprecated: among the <paramref name="packages"/> (empty
+    /// for every produced package), the ones that are not already deprecated and are not tombstones.
+    /// </summary>
+    List<string> GetUndeprecatablePackages( IActivityMonitor monitor, TagCommit current, ImmutableArray<string> packages )
+    {
+        Throw.DebugAssert( current.BuildContentInfo != null );
+        var candidates = packages.IsDefaultOrEmpty ? current.BuildContentInfo.Produced : packages;
+        return candidates.Where( p => !(current.DeprecatedInfo?.IsDeprecated( p ) ?? false)
+                                      && !(TombstoneDetector?.IsTombstone( monitor, current, p ) ?? false) )
+                         .ToList();
+    }
+
+    /// <summary>
     /// Deprecates the specified version, or some of its packages.
     /// </summary>
     [Description( """
@@ -108,21 +127,24 @@ public sealed partial class VersionTagPlugin
                 packages = b.ToImmutable();
             }
         }
-        // The alive version is the one the consumers use today. Deprecating it would leave this repository
-        // with nothing usable at all, so the replacement must be published first: once it is, this version
-        // is no longer the alive one and this deprecation is allowed.
+        // The current version is the one the consumers use today. Deprecating its packages would leave this
+        // repository with nothing usable, so a replacement must be published first: once it is, this version
+        // is no longer the current one and this deprecation is allowed. Its tombstones are the exception: they
+        // only tell that a package is retired, they must die like the others.
         //
         // This only guards the CREATION of a deprecation. A deprecation is irreversible - only its "when"
-        // can be changed - so an alive version that already carries a "+deprecated" tag must remain
-        // updatable. Both this guard and the way "ckli build" rebuilds a deprecated version make that state
-        // unreachable, but if a manual tag edit produces it, the expiration must still be fixable.
-        if( !tagCommit.IsDeprecatedVersion && info.AliveStable == tagCommit )
+        // can be changed - so an already deprecated package of the current version must remain updatable.
+        if( info.CurrentStable == tagCommit )
         {
-            monitor.Error( $"""
-                Version 'v{v}' is the current version of '{repo.DisplayPath}': it cannot be deprecated.
-                Publish a newer version first, then deprecate 'v{v}'.
-                """ );
-            return false;
+            var blocked = GetUndeprecatablePackages( monitor, tagCommit, packages );
+            if( blocked.Count > 0 )
+            {
+                monitor.Error( $"""
+                    Version 'v{v}' is the current version of '{repo.DisplayPath}': its package(s) '{blocked.Concatenate( "', '" )}' cannot be deprecated.
+                    Publish a newer version first, or retire them ('ckli project retire') and publish their tombstones.
+                    """ );
+                return false;
+            }
         }
         if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay ) )
         {
@@ -177,9 +199,9 @@ public sealed partial class VersionTagPlugin
                         continue;
                     }
                 }
-                else if( info.AliveStable == tc )
+                else if( info.CurrentStable == tc && GetUndeprecatablePackages( monitor, tc, [id] ).Count > 0 )
                 {
-                    monitor.Info( ScreenType.ScreenTag, $"Skipping 'v{tc.Version}': it is the current version of '{info.Repo.DisplayPath}'." );
+                    monitor.Info( ScreenType.ScreenTag, $"Skipping 'v{tc.Version}': it is the current version of '{info.Repo.DisplayPath}' and '{id}' is not a tombstone." );
                     continue;
                 }
                 roots.Add( (tc, packages) );
@@ -465,12 +487,12 @@ public sealed partial class VersionTagPlugin
                 """ );
             return true;
         }
-        if( !tagCommit.IsDeprecatedVersion && versionInfo.AliveStable == tagCommit )
+        if( versionInfo.CurrentStable == tagCommit && GetUndeprecatablePackages( monitor, tagCommit, packages ).Count > 0 )
         {
             // Same rule as the root of the deprecation (see DeprecateVersion): the version this
-            // repository currently offers to its own consumers cannot be taken away from it. The
-            // deprecation stops here rather than silently killing it - the repository must publish
-            // a replacement first, and the propagation can then be replayed.
+            // repository currently offers to its own consumers cannot be taken away from it (unless it only
+            // produced tombstones). The deprecation stops here rather than silently killing it - the
+            // repository must publish a replacement first, and the propagation can then be replayed.
             monitor.Warn( $"""
                 Version 'v{impact.Version}' is the current version of '{impact.Repo.DisplayPath}': it cannot be deprecated.
                 {StoppingDeprecationMessage( monitor, impact )}
