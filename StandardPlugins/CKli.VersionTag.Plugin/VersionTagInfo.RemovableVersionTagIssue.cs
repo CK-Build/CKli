@@ -2,6 +2,7 @@ using CK.Core;
 using CKli.Core;
 using LibGit2Sharp;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,11 +28,8 @@ public sealed partial class VersionTagInfo
         {
             Throw.DebugAssert( Repo != null );
             using var gLog = monitor.OpenInfo( $"Deleting {_tagsToDelete.Count} version tags." );
-            foreach( var t in _tagsToDelete )
-            {
-                Repo.GitRepository.Repository.Tags.Remove( t );
-            }
-            return ValueTask.FromResult( true );
+            // Idempotent: a tag that is already gone (or listed twice) is ignored.
+            return ValueTask.FromResult( Repo.GitRepository.DeleteLocalTags( monitor, _tagsToDelete.Select( t => t.CanonicalName ) ) );
         }
     }
 
