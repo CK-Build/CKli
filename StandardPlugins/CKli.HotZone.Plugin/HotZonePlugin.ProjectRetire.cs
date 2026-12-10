@@ -509,7 +509,10 @@ public sealed partial class HotZonePlugin
                          .ToList();
         foreach( var f in tracked )
         {
-            File.Delete( r.WorkingFolder.Combine( f ) );
+            // A tracked file may already be missing from the working folder (and its folder too: File.Delete
+            // throws then). Deleting is idempotent.
+            var path = r.WorkingFolder.Combine( f );
+            if( File.Exists( path ) ) File.Delete( path );
         }
         var full = r.WorkingFolder.Combine( folder );
         if( Directory.Exists( full ) )
