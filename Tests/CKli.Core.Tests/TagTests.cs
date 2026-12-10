@@ -568,6 +568,35 @@ public partial class TagTests
         }
     }
 
+    /// <summary>
+    /// Deleting a remote tag that is not there succeeds: DeleteRemoteTags is idempotent (a deletion that the remote
+    /// rejects fails, but a local file remote never rejects one: this is not tested here).
+    /// </summary>
+    [Test]
+    public void DeleteRemoteTags_is_idempotent()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var remotes = TestEnv.OpenRemotes( "One" );
+        var remoteUrl = remotes.GetUriFor( "OneRepo" );
+        var timPath = context.CurrentDirectory.AppendPart( "Tim" );
+        using var tim = GitRepository.Clone( TestHelper.Monitor,
+                                             new GitRepositoryKey( context.SecretsStore, remoteUrl, true ),
+                                             context.Committer,
+                                             timPath,
+                                             timPath.LastPart ).ShouldNotBeNull();
+        tim.Repository.ApplyTag( "t1" );
+        tim.Repository.Network.Push( tim.Repository.Network.Remotes["origin"], "refs/tags/t1" );
+
+        using( TestHelper.Monitor.CollectEntries( out var entries, LogLevelFilter.Warn ) )
+        {
+            tim.DeleteRemoteTags( TestHelper.Monitor, ["t1", "no-such-tag"] ).ShouldBeTrue();
+            tim.DeleteRemoteTags( TestHelper.Monitor, ["t1"] ).ShouldBeTrue();
+            entries.ShouldBeEmpty();
+        }
+        using var remote = new Repository( new Uri( remoteUrl.ToString() ).LocalPath );
+        remote.Tags["t1"].ShouldBeNull();
+    }
+
     static string RedactCommitId( string text )
     {
         return _rCommitId().Replace( text, "'[Redacted]'" ); 

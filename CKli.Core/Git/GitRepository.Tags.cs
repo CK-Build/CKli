@@ -90,12 +90,24 @@ public sealed partial class GitRepository
             // it builds nothing but deletion ref specs that IsRefusedPushRefSpec never refuses (removing a "local/"
             // or "building/" reference from a remote is always allowed). Any other kind of spec added here must be
             // filtered by IsRefusedPushRefSpec.
+            // A deletion that the remote rejects is a push status error (not an exception): like Push, it must
+            // be handled. Deleting a tag that is not on the remote is not rejected: this is idempotent.
+            var errors = new System.Collections.Concurrent.ConcurrentBag<string>();
             _git.Network.Push( remote, tagNames.Select( t => t.StartsWith( "refs/tags/", StringComparison.Ordinal )
                                                                 ? $":{t}"
                                                                 : $":refs/tags/{t}" ), new PushOptions()
             {
-                CredentialsProvider = ( url, user, types ) => creds
+                CredentialsProvider = ( url, user, types ) => creds,
+                OnPushStatusError = e => errors.Add( $"'{e.Reference}': {e.Message}" )
             } );
+            if( !errors.IsEmpty )
+            {
+                monitor.Error( $"""
+                    Error while deleting remote tags from '{remote.Name}':
+                    {errors.Concatenate( Environment.NewLine )}
+                    """ );
+                return false;
+            }
             return true;
         }
         catch( Exception ex )
