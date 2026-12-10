@@ -539,6 +539,21 @@ public partial class TagTests
 
     }
 
+    [Test]
+    public async Task tag_delete_fails_when_a_deletion_fails_Async()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var remotes = TestEnv.OpenRemotes( "CKt" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "clone", remotes.StackUri )).ShouldBeTrue();
+        var inCore = context.ChangeDirectory( "CKt/CK-Core-Projects/CKt-Core" );
+        // Deleting a tag that doesn't exist is an error: the command must fail, not only log it.
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inCore, "tag", "delete", "no-such-tag" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "Error while deleting local tags." ) );
+        }
+    }
+
     static string RedactCommitId( string text )
     {
         return _rCommitId().Replace( text, "'[Redacted]'" ); 

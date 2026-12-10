@@ -85,7 +85,7 @@ sealed class CKliTagDelete : Command
                     success &= repo.GitRepository.DeleteRemoteTags( monitor, tagNames );
                 }
             }
-            return true;
+            return success;
         }
         finally
         {
