@@ -54,6 +54,7 @@ public sealed partial class HotZonePlugin : PrimaryPluginBase
         _shallowSolution = shallowSolution;
         _artifactHandler = artifactHandler;
         _branchModel.ContentIssue += OnContentIssue;
+        World.Events.RepoRemoving.Sync += OnRepoRemoving;
     }
 
     /// <summary>

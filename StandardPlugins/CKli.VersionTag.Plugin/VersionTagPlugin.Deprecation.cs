@@ -322,7 +322,9 @@ public sealed partial class VersionTagPlugin
                                      DateOnly expiration )
     {
         Throw.DebugAssert( path[^1] == origin );
-        foreach( var impact in origin.GetDirectConsumers( monitor ) )
+        // The CI builds of the deprecated version are deprecated with it ("v1.0.1" covers "v1.0.1--ci.*"),
+        // then the consumers.
+        foreach( var impact in GetCoveredCIReleases( monitor, origin ).Concat( origin.GetDirectConsumers( monitor ) ) )
         {
             if( visited.Add( impact ) )
             {
@@ -403,6 +405,30 @@ public sealed partial class VersionTagPlugin
         {
             return $"Stopping deprecation propagation on '{i}' and its direct consumers ('{i.GetDirectConsumers( monitor ).Select( i => i.ToString() ).Concatenate( "', '" )}').";
         }
+    }
+
+    /// <summary>
+    /// Gets the CI releases of the <paramref name="origin"/>'s repository that the origin's version covers: the CI
+    /// builds that preceded it ("v1.0.1" covers "v1.0.1--ci.*", "v2.0.0-alpha.1" covers "v2.0.0-alpha.1.ci.*").
+    /// A CI release covers nothing.
+    /// </summary>
+    IEnumerable<RepoReleaseInfo> GetCoveredCIReleases( IActivityMonitor monitor, RepoReleaseInfo origin )
+    {
+        var v = origin.Version.SetBuildMetaData( null );
+        if( v.IsCI || !v.IsCSVersion || _releaseDatabase == null )
+        {
+            return [];
+        }
+        var versionInfo = Get( monitor, origin.Repo );
+        return versionInfo.AllTagCommits
+                          .Where( tc => tc.Version.IsCI
+                                        && tc.Version.IsCSVersion
+                                        && !tc.IsFakeVersion
+                                        && !tc.IsBuildingOrLocal
+                                        && tc.BuildContentInfo != null
+                                        && tc.Version.SetBuildMetaData( null ).SetCINumber( -1, impactStablePatchNumber: false ) == v )
+                          .Select( tc => _releaseDatabase.GetReleaseInfo( monitor, tc ) )
+                          .ToList();
     }
 
 }
