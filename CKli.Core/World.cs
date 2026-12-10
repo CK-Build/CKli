@@ -387,6 +387,34 @@ public sealed partial class World
     public Repo? GetDefinedRepo( IActivityMonitor monitor, string uriOrPath ) => TryLoadDefinedGitRepository( monitor, uriOrPath, true );
 
     /// <summary>
+    /// Gets the repository of a "[Repo]" command: the one that contains the <see cref="CKliEnv.CurrentDirectory"/>.
+    /// <para>
+    /// When the current directory is not in a repository (the World root, a folder above repositories, the Stack
+    /// folder), an error that names the executing command and tells where to run it is emitted.
+    /// </para>
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="context">The command context.</param>
+    /// <returns>The Repo or null on error.</returns>
+    public Repo? GetCurrentRepo( IActivityMonitor monitor, CKliEnv context )
+    {
+        var current = context.CurrentDirectory;
+        if( FindDefinedRepo( current, out _, out _ ) )
+        {
+            return TryLoadDefinedGitRepository( monitor, current, mustExist: true );
+        }
+        var command = _executingCommand != null ? $"'ckli {_executingCommand.CommandPath}'" : "This command";
+        var where = current == _name.WorldRoot
+                        ? $"the root of World '{_name}'"
+                        : $"not in a repository of World '{_name}'";
+        monitor.Error( $"""
+            {command} is a [Repo] command: it applies to the repository it is run from.
+            The current folder '{current}' is {where}: run it from the folder of a repository.
+            """ );
+        return null;
+    }
+
+    /// <summary>
     /// Tries to finds or creates a cached <see cref="Repo"/> from its origin url or a path (case insensitive).
     /// If no Repo is found in this <see cref="Layout"/>, null is returned and this is not an error.
     /// </summary>

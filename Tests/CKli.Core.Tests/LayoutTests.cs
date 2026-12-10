@@ -236,4 +236,42 @@ public class LayoutTests
         }
 
     }
+
+    [Test]
+    public async Task GetCurrentRepo_is_the_repository_of_the_current_folder_Async()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var remotes = TestEnv.OpenRemotes( "CKt" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "clone", remotes.StackUri )).ShouldBeTrue();
+        context = context.ChangeDirectory( "CKt" );
+
+        var (stack, world) = StackRepository.TryOpenWorldFromPath( TestHelper.Monitor,
+                                                                   context,
+                                                                   out var error,
+                                                                   skipPullStack: true,
+                                                                   withPlugins: false );
+        error.ShouldBeFalse();
+        using( stack )
+        {
+            world.ShouldNotBeNull();
+            // In a repository (or below its working folder).
+            world.GetCurrentRepo( TestHelper.Monitor, context.ChangeDirectory( "CK-Core-Projects/CKt-Core" ) )
+                 .ShouldNotBeNull().DisplayPath.LastPart.ShouldBe( "CKt-Core" );
+            world.GetCurrentRepo( TestHelper.Monitor, context.ChangeDirectory( "CK-Core-Projects/CKt-Core/CKt.Core" ) )
+                 .ShouldNotBeNull().DisplayPath.LastPart.ShouldBe( "CKt-Core" );
+            // The World root.
+            using( TestHelper.Monitor.CollectTexts( out var logs ) )
+            {
+                world.GetCurrentRepo( TestHelper.Monitor, context ).ShouldBeNull();
+                logs.ShouldContain( l => l.Contains( "This command is a [Repo] command" )
+                                         && l.Contains( "is the root of World 'CKt'" ) );
+            }
+            // A folder above repositories.
+            using( TestHelper.Monitor.CollectTexts( out var logs ) )
+            {
+                world.GetCurrentRepo( TestHelper.Monitor, context.ChangeDirectory( "CK-Core-Projects" ) ).ShouldBeNull();
+                logs.ShouldContain( l => l.Contains( "is not in a repository of World 'CKt'" ) );
+            }
+        }
+    }
 }
