@@ -953,13 +953,17 @@ CKli doesn't try to be too clever here: only strings and Booleans are handled, i
 them. This approach homogenizes the command syntax (flags are always "positive"), provides an efficient way to generate `Command` adapters
 and allows command implementation to be as complex as required regarding parameters handling.
 
-A `[Description( "..." )]` attribute can decorate the method and the parameters.
+A `[Description( "..." )]` attribute can decorate the method and the parameters. The method's description (and its
+`Summary` when it has one) starts with the command's scope, what the current folder selects: `[Repo]`, `[Folders]`,
+`[World]` or `[Anywhere]` (see [the intrinsic commands](CKliCommands/README.md#the-scope-of-a-command)). A `[Repo]`
+command gets its repository with `World.GetCurrentRepo`, a `[Folders]` one with `World.GetAllDefinedRepo` (the
+current folder, or the whole World with `--all`).
 A `[OptionName("<names>")]` can override the snake-case parameter name computed by default and add short forms (see below: `[OptionName("--dry-run, -d")]`).
 
 These two examples are taken from actual Plugins in this ecosystem (`CKli.BranchModel.Plugin` and `CKli.Build.Plugin`):
 
 ```csharp
-[Description( "Switch the working folder to the given branch." )]
+[Description( "[Folders] Switch the working folder to the given branch." )]
 [CommandPath( "branch switch" )]
 public bool BranchSwitch( IActivityMonitor monitor,
                           CKliEnv context,
@@ -974,7 +978,7 @@ public bool BranchSwitch( IActivityMonitor monitor,
     // ...
 }
 
-[Description( "Build-Test-Package the consumers of the current repositories, propagates packages to their consumers and publishes all the artifacts." )]
+[Description( "[Folders] Build-Test-Package the consumers of the current repositories, propagates packages to their consumers and publishes all the artifacts." )]
 [CommandPath( "*publish" )]
 public Task<bool> StarPublishAsync( IActivityMonitor monitor,
                                 CKliEnv context,

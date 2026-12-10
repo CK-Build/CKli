@@ -162,6 +162,17 @@ single command. (Why the help collapses, and where each summary comes from, is i
 
 The table below is that same map, with where each entry is documented.
 
+**A command's description starts with its scope**, what the current folder selects:
+
+- `[Repo]`: the repository it is run from, and only it (`version bump`, `version deprecate`, `fix start`...).
+- `[Folders]`: every repository below the current folder, the current repository when it is run in one, the whole
+  World with `--all` (`build`, `pull`, `branch close`...).
+- `[World]`: the current folder doesn't matter (`package deprecate`, `branch deprecate`, `plugin add`...).
+- `[Anywhere]`: no World is needed (`clone`, `create`, `log`, `update`).
+
+The scope says where a command starts, not how far its effects reach: a `build` builds what the repositories it
+selects need, a deprecation propagates to the consumers of what it deprecates.
+
 **The intrinsic commands** are the ones CKli itself implements. They handle Stack, World, Repo and Git and
 know nothing of what a repository *contains*, so they work on any Git repository. Their reference lives
 next to their implementation, in
@@ -173,32 +184,32 @@ plugin adds its own, and its commands appear in `ckli --help` the same way.
 
 | Command | What it does | Reference |
 |---|---|---|
-| **`branch`**<br/>`close` `list` `open` `push` `switch` `sync` | Git branch operations applied to the current Repo or to all the Repos of the World. Opens, closes, switches and synchronizes the branches of the CKli branch model. | [`BranchModel`](StandardPlugins/CKli.BranchModel.Plugin/README.md#commands) — except [`branch push`](CKli.Core/CKliCommands/README.md#branch-push-branch---all), which is intrinsic, and `branch sync`/`branch list`/`branch close`, which [`HotZone`](StandardPlugins/CKli.HotZone.Plugin/README.md#how-branch-sync-and-branch-list) handles |
-| **`build`** | Build-Test-Package, keeping the produced packages local. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) |
-| **`*build`** | Upstream closure build: builds the producers of the current repositories. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) |
-| **`clone <stackUrl>`** | Clones a Stack and the repositories of one of its Worlds in the current directory. | [intrinsic](CKli.Core/CKliCommands/README.md#clone-url---lts-name-ltsname---max-dop-n---private---allow-duplicate---ignore-parent-stack---with-ref-clone---without-ref-clone) |
-| **`commit <message>`** | Commit any pending changes. Does nothing if there's no change to commit. | [`BranchModel`](StandardPlugins/CKli.BranchModel.Plugin/README.md#commands) |
-| **`create <stackUrl>`** | Creates a new Stack and its remote repository in the current directory. | [intrinsic](CKli.Core/CKliCommands/README.md#create-url---private---ignore-parent-stack) |
+| **`branch`**<br/>`close` `deprecate` `discard` `list` `open` `push` `switch` `sync` | Git branch operations applied to the current Repo or to all the Repos of the World. Opens, closes, switches and synchronizes the branches of the CKli branch model. | [`BranchModel`](StandardPlugins/CKli.BranchModel.Plugin/README.md#commands) — except [`branch push`](CKli.Core/CKliCommands/README.md#branch-push-branch---all), which is intrinsic, `branch sync`/`branch list`/`branch close`, which [`HotZone`](StandardPlugins/CKli.HotZone.Plugin/README.md#how-branch-sync-and-branch-list) handles, and [`branch deprecate`](StandardPlugins/CKli.VersionTag.Plugin/README.md#commands), which `VersionTag` implements |
+| **`build`** | [Folders] Build-Test-Package, keeping the produced packages local. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) |
+| **`*build`** | [Folders] Upstream closure build: builds the producers of the current repositories. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) |
+| **`clone <stackUrl>`** | [Anywhere] Clones a Stack and the repositories of one of its Worlds in the current directory. | [intrinsic](CKli.Core/CKliCommands/README.md#clone-url---lts-name-ltsname---max-dop-n---private---allow-duplicate---ignore-parent-stack---with-ref-clone---without-ref-clone) |
+| **`commit <message>`** | [Folders] Commit any pending changes. Does nothing if there's no change to commit. | [`BranchModel`](StandardPlugins/CKli.BranchModel.Plugin/README.md#commands) |
+| **`create <stackUrl>`** | [Anywhere] Creates a new Stack and its remote repository in the current directory. | [intrinsic](CKli.Core/CKliCommands/README.md#create-url---private---ignore-parent-stack) |
 | **`deps`**<br/>`update` | Aligns the external dependencies of the World. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#deps-update-aligning-the-external-dependencies) |
-| **`exec <process-name-and-args>`** | Executes an external process on each Repo. | [intrinsic](CKli.Core/CKliCommands/README.md#exec----ckli-continue-on-error---ckli-all) |
-| **`fetch`** | Fetches all branches (and optionally tags) from the remote(s). | [intrinsic](CKli.Core/CKliCommands/README.md#fetch---all---with-tags---max-dop-n---json) |
+| **`exec <process-name-and-args>`** | [Folders] Executes an external process on each Repo. | [intrinsic](CKli.Core/CKliCommands/README.md#exec----ckli-continue-on-error---ckli-all) |
+| **`fetch`** | [Folders] Fetches all branches (and optionally tags) from the remote(s). | [intrinsic](CKli.Core/CKliCommands/README.md#fetch---all---with-tags---max-dop-n---json) |
 | **`fix`**<br/>`build` `cancel` `info` `publish` `push` `start` | Builds and publishes a Fix Workflow. Starts, shares, inspects and cancels a Fix Workflow. | [the Fix Workflow](StandardPlugins/Fix-Workflow.md), then [`HotZone`](StandardPlugins/CKli.HotZone.Plugin/README.md#how-the-fix-workflow) and [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#fix-build--fix-publish-the-fix-workflow) |
-| **`issue`** | Asks plugins to detect any possible issues. | [intrinsic](CKli.Core/CKliCommands/README.md#issue---all---fix---json) |
+| **`issue`** | [Folders] Asks plugins to detect any possible issues. | [intrinsic](CKli.Core/CKliCommands/README.md#issue---all---fix---json) |
 | **`layout`**<br/>`fix` `xif` | Reconciles the World definition file and the folders and repositories that are on the disk. | [intrinsic](CKli.Core/CKliCommands/README.md#layout-fix---delete-aliens) |
-| **`log`** | Opens the log file of the last run. | [intrinsic](CKli.Core/CKliCommands/README.md#log---folder) |
+| **`log`** | [Anywhere] Opens the log file of the last run. | [intrinsic](CKli.Core/CKliCommands/README.md#log---folder) |
 | **`maintenance`**<br/>`migrate` `rebuild` | Rebuilds versions that have already been released. One-off conversions of repositories created under older CKli conventions. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#a-note-on-rebuildoldasyncrebuildversionasync) and [`Migration`](StandardPlugins/CKli.Migration.Plugin/README.md#command) |
 | **`package`**<br/>`deprecate` `info` | Deprecates a package in every published version that produced it, displays its published versions. | [`VersionTag`](StandardPlugins/CKli.VersionTag.Plugin/README.md#commands) |
 | **`plugin`**<br/>`add` `compile` `create` `disable` `enable` `info` `remove` `set` `unset` | Manages the plugins of the current World. | [intrinsic](CKli.Core/CKliCommands/README.md#plugin-commands-info-set-unset-create-add-remove-enable) |
 | **`project`**<br/>`move`, `retire` | Moves projects inside a repository or across repositories, retires packages (tombstones). | [`HotZone`](StandardPlugins/CKli.HotZone.Plugin/README.md#how-project-move) |
-| **`publish`** | Build-Test-Package and publish all the artifacts. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) and [`Publish`](StandardPlugins/CKli.Publish.Plugin/README.md) |
-| **`*publish`** | Upstream closure publish: publishes the producers of the current repositories. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) and [`Publish`](StandardPlugins/CKli.Publish.Plugin/README.md) |
-| **`pull`** | Pulls the Stack repository and all Repo's local branches that track a remote branch. | [intrinsic](CKli.Core/CKliCommands/README.md#pull---branch-b-name---with-tags---all---continue-on-error---dry-run-d---max-dop-n---json) |
-| **`push`** | Pushes the Stack repository and all Repo's local branches that track a remote branch. | [intrinsic](CKli.Core/CKliCommands/README.md#push---branch-b-name---stack-only---all---continue-on-error---max-dop-n---json) |
+| **`publish`** | [Folders] Build-Test-Package and publish all the artifacts. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) and [`Publish`](StandardPlugins/CKli.Publish.Plugin/README.md) |
+| **`*publish`** | [Folders] Upstream closure publish: publishes the producers of the current repositories. | [`Build`](StandardPlugins/CKli.Build.Plugin/README.md#commands) and [`Publish`](StandardPlugins/CKli.Publish.Plugin/README.md) |
+| **`pull`** | [Folders] Pulls the Stack repository and all Repo's local branches that track a remote branch. | [intrinsic](CKli.Core/CKliCommands/README.md#pull---branch-b-name---with-tags---all---continue-on-error---dry-run-d---max-dop-n---json) |
+| **`push`** | [Folders] Pushes the Stack repository and all Repo's local branches that track a remote branch. | [intrinsic](CKli.Core/CKliCommands/README.md#push---branch-b-name---stack-only---all---continue-on-error---max-dop-n---json) |
 | **`remote`**<br/>`archive` `stack` `status` `unarchive` | Operations on the remote repositories rather than on their local clones. | [intrinsic](CKli.Core/CKliCommands/README.md#remote-status---max-dop-n) |
 | **`repo`**<br/>`add` `create` `remove` | Adds, creates and removes the Repositories of the current World. | [intrinsic](CKli.Core/CKliCommands/README.md#repo-add-url---allow-lts) |
-| **`status`** | Lists the World's Repos, or every Stack that exists locally when outside a Stack. | [intrinsic](CKli.Core/CKliCommands/README.md#status---by-branch---all---skip-pull-stack---json) |
+| **`status`** | [Folders] Lists the World's Repos, or every Stack that exists locally when outside a Stack. | [intrinsic](CKli.Core/CKliCommands/README.md#status---by-branch---all---skip-pull-stack---json) |
 | **`tag`**<br/>`delete` `fetch` `list` `pull` `push` | Git tag operations on the current Repo or on all the Repos of the World. | [intrinsic](CKli.Core/CKliCommands/README.md#tag-commands-list-fetch-pull-push-delete) |
-| **`update`** | Auto update CKli (must not be in interactive mode). | [intrinsic](CKli.Core/CKliCommands/README.md#update---version-version---stable---prerelease---allow-downgrade) |
+| **`update`** | [Anywhere] Auto update CKli (must not be in interactive mode). | [intrinsic](CKli.Core/CKliCommands/README.md#update---version-version---stable---prerelease---allow-downgrade) |
 | **`version`**<br/>`bump` `deprecate` | The CSemVer version tags of a repository: bumping and deprecating. | [`VersionTag`](StandardPlugins/CKli.VersionTag.Plugin/README.md#commands) |
 | **`world`**<br/>`lock` `lts` `reference` `unlock` | The definition of the current World and the locks its Stack shares. | intrinsic: [references](CKli.Core/CKliCommands/README.md#world-commands-reference-list-set-remove), [LTS Worlds](CKli.Core/CKliCommands/README.md#world-lts-commands-create-clone) and [locks](CKli.Core/CKliCommands/README.md#world-lock-commands-lock-unlock) |
 

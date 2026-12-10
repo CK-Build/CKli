@@ -11,6 +11,22 @@ and helped is in [`CKli.Core`'s README](../README.md#commands).
 > Each `###` heading below carries the command **and its flags**, so a new flag belongs in the heading as
 > well as in the body.
 
+## The scope of a command
+
+The description of every command (and its summary) starts with its scope, what the current folder selects:
+`[Repo]` (the repository it is run from, and only it), `[Folders]` (every repository below the current folder, the
+current repository when it is run in one, the whole World with `--all`), `[World]` (the current folder doesn't
+matter) or `[Anywhere]` (no World is needed). The intrinsic commands are `[Folders]`, `[World]` or `[Anywhere]`:
+the `[Repo]` ones come from the plugins.
+
+- The scope says where a command starts, not how far its effects reach.
+- No flag nor argument changes the scope, except `--all` (`--ckli-all` for `exec`) on a `[Folders]` command.
+- `tag pull`, `tag push` and `tag delete` are `[Folders]` commands with a safety guard: they refuse to work on more
+  than one repository unless `--allow-multi-repo` is specified.
+- `pull` and `push` always include the Stack repository, which is not a repository of the World: `push
+  --stack-only` pushes only it.
+- A `[Repo]` command gets its repository with `World.GetCurrentRepo`: run outside a repository, it says so.
+
 ## The `--json` flag
 
 The commands that tools and CI scripts read support `--json`: instead of the screen display, a single JSON
