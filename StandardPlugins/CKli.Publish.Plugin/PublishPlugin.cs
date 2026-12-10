@@ -625,6 +625,12 @@ public sealed class PublishPlugin : PrimaryPluginBase
                             }
                             defaultBranchFailures.Warn( monitor );
                             if( !PushStack( monitor, World ) ) e.SetFailed();
+                            // After a regular publication, the expired deprecations of the published repositories (of
+                            // this branch) are cleaned: a failure is a warning (the cleanup is idempotent).
+                            if( !roadmap.IsCIBuild ) await _versionTag.CleanupAfterPublishAsync( monitor,
+                                                                        e.Context,
+                                                                        roadmap.OrderedSolutions.Select( s => s.Repo ),
+                                                                        branch ).ConfigureAwait( false );
                         }
                     }
                 }

@@ -101,6 +101,7 @@ Each `NuGetFeed` carries:
   names a secret **resolved through `ISecretsStore`** (see `CKli.Core`). It is always an API key
   (`IsAPIKey` is true, there is no user name). No `Credentials` means CKli will never push to that feed.
 - `PushQualityFilter` — a `CSVersionKindFilter` restricting which version kinds (CI, prerelease, stable...) may be pushed to the feed.
+- `Retention` — `Deletable` (the default) or `Immutable`. `ckli version cleanup` deletes the expired deprecated packages from the deletable feeds only: an immutable feed (an archive, a feed that forbids deletion) keeps them, and the `+deprecated` tag records it (`Kept: <feed name>`).
 - `PublicReadCredentials` (`<PublicReadCredentials UserNameKey="..." SecretKey="..." />`) — an optional
   user name / password pair, working around hosts (GitHub Packages is called out explicitly) that require
   authentication even to read a public feed. **Both values are used as they are**: nothing is resolved

@@ -36,6 +36,48 @@ public sealed partial class VersionTagPlugin
     }
 
     /// <summary>
+    /// Cleans the expired deprecations of the repositories after a publication on <paramref name="branch"/>: only the
+    /// releases of this branch (see <see cref="BranchModel.Plugin.BranchName.Match(SVersion)"/>), or all of them for a
+    /// stable branch. Never fails: a failure is a warning, the next cleanup retries.
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="context">The CKli context.</param>
+    /// <param name="repos">The published repositories.</param>
+    /// <param name="branch">The published branch.</param>
+    /// <returns>The awaitable.</returns>
+    public async Task CleanupAfterPublishAsync( IActivityMonitor monitor,
+                                                CKliEnv context,
+                                                IEnumerable<Repo> repos,
+                                                BranchModel.Plugin.BranchName branch )
+    {
+        bool isStable = branch.VersionKind == CSVersionKind.None;
+        var releases = repos.Distinct()
+                            .SelectMany( r => Get( monitor, r ).AllTagCommits )
+                            .Where( tc => tc.DeprecatedInfo != null
+                                          && tc.DeprecatedInfo.Entries.Any( e => e.IsExpiring )
+                                          && (isStable || branch.Match( tc.IsFakeVersion ? tc.CI0Version! : tc.Version )) )
+                            .ToList();
+        if( releases.Count == 0 ) return;
+        using( monitor.OpenInfo( $"Cleaning {releases.Count} expired deprecation(s) after the publication of '{branch.Name}'." ) )
+        {
+            bool success;
+            try
+            {
+                success = await CleanupAsync( monitor, context, releases, dryRun: false, raiseEvent: true ).ConfigureAwait( false );
+            }
+            catch( Exception ex )
+            {
+                monitor.Warn( "While cleaning the expired deprecations.", ex );
+                success = false;
+            }
+            if( !success )
+            {
+                monitor.Warn( ScreenType.ScreenTag, "The publication succeeded but some expired deprecations have not been cleaned: run 'ckli version cleanup'." );
+            }
+        }
+    }
+
+    /// <summary>
     /// Cleans the expiring entries of the releases. Idempotent: a release that fails to be cleaned stays expiring.
     /// </summary>
     async Task<bool> CleanupAsync( IActivityMonitor monitor,
@@ -85,6 +127,12 @@ public sealed partial class VersionTagPlugin
             {
                 var forFeed = names.Where( v => f.CanPush( v.VersionKind, v.IsCI ) ).ToList();
                 if( forFeed.Count == 0 ) continue;
+                if( f.IsImmutable )
+                {
+                    monitor.Trace( $"Feed '{f.Name}' is immutable: its packages are kept." );
+                    kept.Add( f.Name );
+                    continue;
+                }
                 if( !clients.TryGetValue( f, out var client ) )
                 {
                     clients[f] = client = f.CreatePushClient( monitor, context.SecretsStore );
