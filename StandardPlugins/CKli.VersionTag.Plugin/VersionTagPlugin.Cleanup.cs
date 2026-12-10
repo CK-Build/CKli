@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace CKli.VersionTag.Plugin;
@@ -118,6 +119,9 @@ public sealed partial class VersionTagPlugin
         var clients = new Dictionary<NuGetFeed, NuGetFeedClient?>();
         var today = DateOnly.FromDateTime( DateTime.UtcNow );
         var cleaned = new List<TagCommit>();
+        // The releases left expiring: because a feed refuses more deletions for now, or because of an error.
+        var leftThrottled = new List<string>();
+        var leftFailed = new List<string>();
         bool success = true;
         foreach( var tc in todo )
         {
@@ -194,12 +198,14 @@ public sealed partial class VersionTagPlugin
             if( !ok )
             {
                 monitor.Error( $"{what} has not been cleaned: it stays expiring. Run 'ckli version cleanup' again." );
+                leftFailed.Add( what );
                 success = false;
                 continue;
             }
             if( throttled )
             {
                 monitor.Warn( ScreenType.ScreenTag, $"{what} has not been cleaned: a feed refuses more deletions for now. It stays expiring." );
+                leftThrottled.Add( what );
                 success = false;
                 continue;
             }
@@ -213,11 +219,14 @@ public sealed partial class VersionTagPlugin
             monitor.Info( ScreenType.ScreenTag, $"Cleaned {what}{(kept.Count > 0 ? $" (kept: {kept.Concatenate()})" : "")}." );
             cleaned.Add( tc );
         }
-        if( cleaned.Count == 0 ) return success;
+        bool pushed = true;
         foreach( var r in cleaned.Select( tc => tc.Repo ).Distinct() )
         {
-            success &= r.GitRepository.PushTags( monitor, [] );
+            pushed &= r.GitRepository.PushTags( monitor, [] );
         }
+        success &= pushed;
+        DisplayCleanupSummary( monitor, cleaned.Count, leftThrottled, leftFailed, clients, pushed );
+        if( cleaned.Count == 0 ) return success;
         if( raiseEvent )
         {
             // The packages left the feeds: whatever mirrors them (the published profiles) is updated.
@@ -234,6 +243,35 @@ public sealed partial class VersionTagPlugin
             }
         }
         return success;
+    }
+
+    static void DisplayCleanupSummary( IActivityMonitor monitor,
+                                       int cleanedCount,
+                                       List<string> leftThrottled,
+                                       List<string> leftFailed,
+                                       Dictionary<NuGetFeed, NuGetFeedClient?> clients,
+                                       bool pushed )
+    {
+        var b = new StringBuilder();
+        b.Append( $"Cleanup: {cleanedCount} release(s) cleaned" );
+        int left = leftThrottled.Count + leftFailed.Count;
+        b.Append( left == 0 ? "." : $", {left} left expiring:" );
+        if( leftThrottled.Count > 0 )
+        {
+            var throttledFeeds = clients.Where( kv => kv.Value != null && kv.Value.IsThrottled ).Select( kv => kv.Key.Name );
+            b.AppendLine().Append( $"  - {leftThrottled.Count} because '{throttledFeeds.Concatenate( "', '" )}' refuses more deletions for now: run 'ckli version cleanup' again later (the feed limits the deletions per hour)." );
+        }
+        if( leftFailed.Count > 0 )
+        {
+            b.AppendLine().Append( $"  - {leftFailed.Count} because of errors (see above): {leftFailed.Take( 5 ).Concatenate()}{(leftFailed.Count > 5 ? ", ..." : "")}." )
+             .AppendLine().Append( "    Fix them, then run 'ckli version cleanup' again." );
+        }
+        if( !pushed )
+        {
+            b.AppendLine().Append( "The tags of the cleaned releases have not all been pushed: 'ckli push' pushes them." );
+        }
+        if( left > 0 || !pushed ) monitor.Warn( ScreenType.ScreenTag, b.ToString() );
+        else monitor.Info( ScreenType.ScreenTag, b.ToString() );
     }
 
     // Deletes the release of the version on the Git provider of the repository. False when it can't be deleted

@@ -399,32 +399,82 @@ public sealed partial class VersionTagPlugin
                                                    entry.DaysDelay,
                                                    entry.Expiration );
         }
+        bool pushed = true;
         using( monitor.OpenInfo( $"Pushing tags creation (and suppression if any) to remote origin repositories." ) )
         {
             foreach( var r in visited.Select( r => r.Repo ).Distinct() )
             {
-                success &= r.GitRepository.PushTags( monitor, [] );
+                pushed &= r.GitRepository.PushTags( monitor, [] );
             }
         }
+        success &= pushed;
+        bool mirrored = true;
         if( firstEntry != null )
         {
             // The deprecation is now public: whatever mirrors it can be updated.
             var e = new VersionDeprecatedEventArgs( monitor, context, World, firstEntry, [.. deprecated] );
-            if( !await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false ) )
-            {
-                success = false;
-            }
-            // An immediate deprecation is cleaned now (the profiles have been handled by the event).
-            if( success && firstEntry.HasExpired )
-            {
-                success = await CleanupAsync( monitor,
-                                              context,
-                                              deprecated.Select( d => d.Release.TagCommit ).Distinct(),
-                                              dryRun: false,
-                                              raiseEvent: false ).ConfigureAwait( false );
-            }
+            mirrored = await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false );
+            success &= mirrored;
+        }
+        DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed, mirrored );
+        // An immediate deprecation is cleaned now (the profiles have been handled by the event).
+        if( success && firstEntry != null && firstEntry.HasExpired )
+        {
+            success = await CleanupAsync( monitor,
+                                          context,
+                                          deprecated.Select( d => d.Release.TagCommit ).Distinct(),
+                                          dryRun: false,
+                                          raiseEvent: false ).ConfigureAwait( false );
         }
         return success;
+    }
+
+    // The closing summary of a deprecation: what has been done and what's left to do. The cleanup of an immediate
+    // deprecation displays its own summary.
+    static void DisplayDeprecationSummary( IActivityMonitor monitor,
+                                           DeprecationEntry? firstEntry,
+                                           List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
+                                           int stoppedCount,
+                                           bool success,
+                                           bool pushed,
+                                           bool mirrored )
+    {
+        if( firstEntry == null )
+        {
+            if( !success ) monitor.Warn( ScreenType.ScreenTag, "Deprecation: nothing has been deprecated." );
+            return;
+        }
+        var b = new StringBuilder();
+        int repoCount = deprecated.Select( d => d.Release.Repo ).Distinct().Count();
+        b.Append( $"Deprecation: {deprecated.Count} release(s) in {repoCount} repositor{(repoCount > 1 ? "ies" : "y")} deprecated" );
+        if( firstEntry.HasExpired )
+        {
+            b.Append( ", already expired: their version tags have been removed." );
+        }
+        else
+        {
+            b.Append( $", expiring on {firstEntry.Expiration:yyyy-MM-dd}: 'ckli version cleanup' (or a publication) cleans them from then." );
+        }
+        if( stoppedCount > 0 )
+        {
+            b.AppendLine().Append( $"  - The propagation stopped at {stoppedCount} release(s) that can't be deprecated (see the warnings above)." );
+        }
+        if( !pushed )
+        {
+            b.AppendLine().Append( "  - The tags have not all been pushed: they are saved locally and 'ckli push' pushes them." );
+        }
+        if( !mirrored )
+        {
+            b.AppendLine().Append( "  - Updating what mirrors the deprecation (the published profiles) failed (see the errors above)." );
+        }
+        if( firstEntry.HasExpired )
+        {
+            b.AppendLine().Append( success
+                                    ? "  - Cleaning them now: their packages are deleted from the feeds."
+                                    : "  - They are not cleaned now: fix the errors, then run 'ckli version cleanup'." );
+        }
+        if( success ) monitor.Info( ScreenType.ScreenTag, b.ToString() );
+        else monitor.Warn( ScreenType.ScreenTag, b.ToString() );
     }
 
     static string ToPathText( RepoReleaseInfo r, ImmutableArray<string> packages )
