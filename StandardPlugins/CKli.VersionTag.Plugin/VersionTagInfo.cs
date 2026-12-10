@@ -463,7 +463,7 @@ public sealed partial class VersionTagInfo : RepoInfo
                 }
             }
         }
-        return true;
+        return success;
     }
 
     /// <summary>
