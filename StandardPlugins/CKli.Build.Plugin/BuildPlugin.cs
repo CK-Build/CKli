@@ -285,8 +285,8 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
     /// <param name="focus"></param>
     /// <param name="continueOnSuccess"></param>
     /// <returns></returns>
-    [Description( "Build-Test-Package and propagates packages from the current repositories to their consumers, keeping them local.",
-                  Summary = "Build-Test-Package, keeping the produced packages local." )]
+    [Description( "[Folders] Build-Test-Package and propagates packages from the current repositories to their consumers, keeping them local.",
+                  Summary = "[Folders] Build-Test-Package, keeping the produced packages local." )]
     [CommandPath( "build" )]
     public Task<bool> BuildAsync( IActivityMonitor monitor,
                                   CKliEnv context,
@@ -376,8 +376,8 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
     /// <param name="dryRun"></param>
     /// <param name="all"></param>
     /// <returns></returns>
-    [Description( "Build-Test-Package and propagates packages from the current repositories to their consumers and publishes all the artifacts.",
-                  Summary = "Build-Test-Package and publish all the artifacts." )]
+    [Description( "[Folders] Build-Test-Package and propagates packages from the current repositories to their consumers and publishes all the artifacts.",
+                  Summary = "[Folders] Build-Test-Package and publish all the artifacts." )]
     [CommandPath( "publish" )]
     public Task<bool> PublishAsync( IActivityMonitor monitor,
                                     CKliEnv context,
@@ -425,10 +425,10 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
     /// <param name="all"></param>
     /// <returns></returns>
     [Description( """
-        Upstream closure build: considers the producers of the current repositories, propagates
+        [Folders] Upstream closure build: considers the producers of the current repositories, propagates
         packages to their consumers, keeping them local.
         """,
-        Summary = "Upstream closure build: builds the producers of the current repositories." )]
+        Summary = "[Folders] Upstream closure build: builds the producers of the current repositories." )]
     [CommandPath( "*build" )]
     public Task<bool> StarBuildAsync( IActivityMonitor monitor,
                                       CKliEnv context,
@@ -489,10 +489,10 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
     /// <param name="all"></param>
     /// <returns></returns>
     [Description( """
-        Upstream closure publish: considers the producers of the current repositories, propagates
+        [Folders] Upstream closure publish: considers the producers of the current repositories, propagates
         packages to their consumers and publishes all the artifacts.
         """,
-        Summary = "Upstream closure publish: publishes the producers of the current repositories." )]
+        Summary = "[Folders] Upstream closure publish: publishes the producers of the current repositories." )]
     [CommandPath( "*publish" )]
     public Task<bool> StarPublishAsync( IActivityMonitor monitor,
                                         CKliEnv context,

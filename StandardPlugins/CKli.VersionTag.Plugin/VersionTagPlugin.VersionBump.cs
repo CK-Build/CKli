@@ -17,7 +17,7 @@ public sealed partial class VersionTagPlugin
     /// <param name="context">The CKli plugin context.</param>
     /// <param name="version">The bumped version.</param>
     /// <returns>True on success, false on error.</returns>
-    [Description( """Bumps the current repository version number by setting a "+fake" version tag on the "<root>" or "dev/<root>" branch.""" )]
+    [Description( """[Repo] Bumps the current repository version number by setting a "+fake" version tag on the "<root>" or "dev/<root>" branch.""" )]
     [CommandPath( "version bump" )]
     public bool VersionBump( IActivityMonitor monitor,
                              CKliEnv context,
@@ -25,7 +25,7 @@ public sealed partial class VersionTagPlugin
                                            "greater than the greatest published version.")]
                              string version )
     {
-        var repo = World.GetDefinedRepo( monitor, context.CurrentDirectory );
+        var repo = World.GetCurrentRepo( monitor, context );
         if( repo == null ) return false;
 
         var futureFake = SVersion.ParseNoThrow( version );

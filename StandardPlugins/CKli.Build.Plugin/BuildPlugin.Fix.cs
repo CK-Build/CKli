@@ -26,7 +26,7 @@ public sealed partial class BuildPlugin
     /// <param name="forceTests"></param>
     /// <param name="rebuild"></param>
     /// <returns></returns>
-    [Description( "Builds the current Fix Workflow. The produced versions are local ones: use 'ckli fix push' to share them." )]
+    [Description( "[World] Builds the current Fix Workflow. The produced versions are local ones: use 'ckli fix push' to share them." )]
     [CommandPath( "fix build" )]
     public Task<bool> FixBuildAsync( IActivityMonitor monitor,
                                      CKliEnv context,
@@ -56,7 +56,7 @@ public sealed partial class BuildPlugin
     /// <param name="keepBranch"></param>
     /// <param name="rebuild"></param>
     /// <returns></returns>
-    [Description( "Builds and publishes the current Fix Workflow. On success, the current workflow is finished." )]
+    [Description( "[World] Builds and publishes the current Fix Workflow. On success, the current workflow is finished." )]
     [CommandPath( "fix publish" )]
     public Task<bool> FixPublishAsync( IActivityMonitor monitor,
                                        CKliEnv context,

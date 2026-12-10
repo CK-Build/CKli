@@ -30,7 +30,7 @@ public sealed partial class HotZonePlugin
     /// <param name="moveBranch">Whether the 'fix/' can be moved.</param>
     /// <param name="withEmptyCommit">True to create an initial empty commit.</param>
     /// <returns>True on success, false on error.</returns>
-    [Description( "Starts a Fix Workflow. This Repo 'fix/vMajor.Minor' branch is checked out." )]
+    [Description( "[Repo] Starts a Fix Workflow. This Repo 'fix/vMajor.Minor' branch is checked out." )]
     [CommandPath( "fix start" )]
     public async Task<bool> FixStartAsync( IActivityMonitor monitor,
                                            CKliEnv context,
@@ -47,7 +47,7 @@ public sealed partial class HotZonePlugin
             monitor.Error( $"Invalid version '{version}'. Must be a Major number, Major.Minor numbers optionally prefixed with 'v'." );
             return false;
         }
-        var repo = World.GetDefinedRepo( monitor, context.CurrentDirectory );
+        var repo = World.GetCurrentRepo( monitor, context );
         if( repo == null )
         {
             return false;
@@ -497,7 +497,7 @@ public sealed partial class HotZonePlugin
     /// <param name="context">The minimal CKli context.</param>
     /// <param name="json">See <see cref="JsonScreen"/>.</param>
     /// <returns>True on success, false on error.</returns>
-    [Description( "Dumps the current Fix Workflow." )]
+    [Description( "[World] Dumps the current Fix Workflow." )]
     [CommandPath( "fix info" )]
     public bool FixInfo( IActivityMonitor monitor,
                          CKliEnv context,
@@ -531,7 +531,7 @@ public sealed partial class HotZonePlugin
     /// <param name="context">The minimal CKli context.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-        Pushes the current Fix Workflow's 'fix/' branches to their remote (creating them if needed).
+        [World] Pushes the current Fix Workflow's 'fix/' branches to their remote (creating them if needed).
         This is how a fix is shared before it is published: another developer pulls the branches, runs
         'ckli fix start' on the same version to join the workflow and 'ckli fix build' to rebuild the
         packages into his own local feed.
@@ -575,7 +575,7 @@ public sealed partial class HotZonePlugin
     /// <param name="monitor">The monitor to use.</param>
     /// <param name="context">The minimal CKli context.</param>
     /// <returns>True on success, false on error.</returns>
-    [Description( "Cancels the current Fix Workflow." )]
+    [Description( "[World] Cancels the current Fix Workflow." )]
     [CommandPath( "fix cancel" )]
     public bool FixCancel( IActivityMonitor monitor, CKliEnv context )
     {

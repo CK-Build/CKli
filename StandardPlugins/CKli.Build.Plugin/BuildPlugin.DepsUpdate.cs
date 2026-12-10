@@ -44,7 +44,7 @@ public sealed partial class BuildPlugin
     /// <param name="dryRun">True to only display the upgrades.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-        Aligns the external package dependencies of a World on the versions its World References publish.
+        [Folders] Aligns the external package dependencies of a World on the versions its World References publish.
         The World References are the only source: use --with-nuget to also align the identifiers none of them
         anchors on the greatest version the World's NuGet feeds offer.
         The repositories are updated on their "dev/" branch, which is created when it doesn't exist yet.

@@ -45,7 +45,7 @@ public sealed partial class HotZonePlugin
     /// <param name="target">The destination folder. Defaults to the current directory.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-                  Moves projects to the current directory (or to --target): inside its repository, or from other
+                  [Repo] Moves projects to the current directory (or to --target): inside its repository, or from other
                   repositories of the World. The moved projects keep their layout relative to each other.
                   """ )]
     [CommandPath( "project move" )]

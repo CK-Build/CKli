@@ -27,7 +27,7 @@ public sealed partial class VersionTagPlugin
     /// Displays the published versions of a package.
     /// </summary>
     [Description( """
-        Displays the published versions of a package, grouped by the repository that produces it: the state of each
+        [World] Displays the published versions of a package, grouped by the repository that produces it: the state of each
         version (regular, deprecated until its expiration, or dead), the current version and the tombstones.
         A package that the World doesn't produce is external: its versions are the ones the World consumed and the ones
         in the NuGet global cache (with the metadata of their nuspec), and the ones of the World's feeds with --feeds.

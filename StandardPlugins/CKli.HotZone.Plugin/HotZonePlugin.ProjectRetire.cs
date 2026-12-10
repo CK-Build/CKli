@@ -30,7 +30,7 @@ public sealed partial class HotZonePlugin
     /// <param name="withTests">Also deletes the "X.Tests" project of each retired "X".</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-                  Turns packable projects into tombstones: their code is deleted and their next version is a package
+                  [World] Turns packable projects into tombstones: their code is deleted and their next version is a package
                   without code nor dependencies that fails the build of its consumers with an error naming the
                   replacement. No project of the World must still depend on them.
                   """ )]

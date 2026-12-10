@@ -13,7 +13,7 @@ public sealed partial class BranchModelPlugin
     /// <param name="message">The required commit message.</param>
     /// <param name="all">Whether all Repos must be considered.</param>
     /// <returns>True on success, false on error.</returns>
-    [Description( "Commit any pending changes. Does nothing if there's no change to commit." )]
+    [Description( "[Folders] Commit any pending changes. Does nothing if there's no change to commit." )]
     [CommandPath( "commit" )]
     public bool Commit( IActivityMonitor monitor,
                         CKliEnv context,

@@ -19,7 +19,7 @@ public sealed partial class BuildPlugin
     /// <param name="all"></param>
     /// <returns></returns>
     [Description( """
-        Tries to rebuild the oldest releases until a success.
+        [Folders] Tries to rebuild the oldest releases until a success.
         Failing commits are tagged with a '+invalid' tag.
         """ )]
     [CommandPath( "maintenance rebuild old" )]
@@ -91,7 +91,7 @@ public sealed partial class BuildPlugin
     /// <param name="skipTests"></param>
     /// <param name="forceTests"></param>
     /// <returns></returns>
-    [Description( """Rebuild the specified version in the current repository.""" )]
+    [Description( """[Repo] Rebuild the specified version in the current repository.""" )]
     [CommandPath( "maintenance rebuild version" )]
     public async Task<bool> RebuildVersionAsync( IActivityMonitor monitor,
                                                  CKliEnv context,
@@ -111,7 +111,7 @@ public sealed partial class BuildPlugin
             monitor.Error( $"Invalid version argument: {v.ErrorMessage}." );
             return false;
         }
-        var repo = World.GetDefinedRepo( monitor, context.CurrentDirectory );
+        var repo = World.GetCurrentRepo( monitor, context );
         if( repo == null || !repo.GitRepository.CheckCleanCommit( monitor ) )
         {
             return false;

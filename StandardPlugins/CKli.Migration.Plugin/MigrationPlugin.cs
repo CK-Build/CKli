@@ -105,7 +105,7 @@ public sealed class MigrationPlugin : PrimaryPluginBase
     /// <param name="hardResetAll">True to delete all the working folders first. This implies <paramref name="all"/>.</param>
     /// <param name="restoreRemotes">True to restore the selected repositories from their remote.</param>
     /// <returns></returns>
-    [Description( "Migrate Net8 stack." )]
+    [Description( "[Folders] Migrate Net8 stack." )]
     [CommandPath( "maintenance migrate net8" )]
     public bool MigrateNet8( IActivityMonitor monitor,
                              CKliEnv context,

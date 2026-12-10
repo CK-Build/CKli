@@ -15,7 +15,7 @@ public sealed partial class VersionTagPlugin
     /// Cleans the expired deprecations of the World.
     /// </summary>
     [Description( """
-        Applies the deprecation policy of the World (the "Keep*" attributes of the VersionTag plugin), unless --no-policy,
+        [World] Applies the deprecation policy of the World (the "Keep*" attributes of the VersionTag plugin), unless --no-policy,
         then cleans the expired deprecations of the World: their packages are deleted from the World's NuGet feeds (the ones that
         could have received them) and from the NuGet global cache; when the whole release has expired, its local artifacts
         and its release on the Git provider are deleted too. The "+deprecated" tag then records the cleanup ("Cleaned:"):
