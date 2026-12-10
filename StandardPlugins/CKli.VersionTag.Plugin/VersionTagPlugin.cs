@@ -18,11 +18,12 @@ namespace CKli.VersionTag.Plugin;
 /// </summary>
 [CommandNamespace( "version",
     """
-    The CSemVer version tags of a repository: "version bump" declares the version a repository will
-    produce next (a "+fake" tag, a starting version and not a floor) and "version deprecate" marks a
-    published version as deprecated and propagates it to its consumers.
+    The version tags: "version bump" declares the version a repository will produce next (a "+fake"
+    tag, a starting version and not a floor), "version deprecate" marks a published version as deprecated
+    and propagates it to its consumers, and "version cleanup" removes the packages of the expired
+    deprecations from the feeds.
     """,
-    Summary = "The CSemVer version tags of a repository: bumping and deprecating.",
+    Summary = "The version tags: bumping, deprecating and cleaning up the expired deprecations.",
     HelpUrl = "https://github.com/CK-Build/CKli/blob/stable/StandardPlugins/CKli.VersionTag.Plugin/README.md#commands" )]
 public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>, BranchModel.Plugin.ITagCommitProvider
 {
