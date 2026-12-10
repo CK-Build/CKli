@@ -40,6 +40,7 @@ public sealed partial class GitRepository
 
     /// <summary>
     /// Deletes any number of local tags (empty <paramref name="tagNames"/> is a no-op).
+    /// A tag that doesn't exist is ignored: deleting tags is idempotent.
     /// </summary>
     /// <param name="monitor">The monitor to use.</param>
     /// <param name="tagNames">The tag names. They can be canonic (start with "refs/tags/") or regular (friendly name).</param>
@@ -53,7 +54,10 @@ public sealed partial class GitRepository
             monitor.Trace( $"Deleting local tags '{names}'." );
             foreach( var t in tagNames )
             {
-                _git.Tags.Remove( t );
+                if( _git.Tags[t] != null )
+                {
+                    _git.Tags.Remove( t );
+                }
             }
             return true;
         }

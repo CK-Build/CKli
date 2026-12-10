@@ -540,16 +540,30 @@ public partial class TagTests
     }
 
     [Test]
-    public async Task tag_delete_fails_when_a_deletion_fails_Async()
+    public async Task tag_delete_is_idempotent_and_fails_when_a_deletion_fails_Async()
     {
         var context = TestEnv.EnsureCleanFolder();
         var remotes = TestEnv.OpenRemotes( "CKt" );
         (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "clone", remotes.StackUri )).ShouldBeTrue();
         var inCore = context.ChangeDirectory( "CKt/CK-Core-Projects/CKt-Core" );
-        // Deleting a tag that doesn't exist is an error: the command must fail, not only log it.
+        using( var r = new Repository( inCore.CurrentDirectory ) )
+        {
+            r.ApplyTag( "to-delete" );
+        }
+        // A tag that doesn't exist is ignored.
+        using( TestHelper.Monitor.CollectEntries( out var entries, LogLevelFilter.Warn ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inCore, "tag", "delete", "to-delete", "no-such-tag" )).ShouldBeTrue();
+            entries.ShouldBeEmpty();
+        }
+        using( var r = new Repository( inCore.CurrentDirectory ) )
+        {
+            r.Tags["to-delete"].ShouldBeNull();
+        }
+        // A deletion that fails fails the command: it is not only logged.
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, inCore, "tag", "delete", "no-such-tag" )).ShouldBeFalse();
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inCore, "tag", "delete", "invalid..name" )).ShouldBeFalse();
             logs.ShouldContain( l => l.Contains( "Error while deleting local tags." ) );
         }
     }
