@@ -17,6 +17,13 @@ namespace CKli.Core.Tests;
 [TestFixture]
 public class RemoteArchiveTests
 {
+    // "repo remove" pushes the repository first.
+    [OneTimeSetUp]
+    public void OneTimeSetup() => TestEnv.SetFileSystemWritePAT();
+
+    [OneTimeTearDown]
+    public void OneTimeTearDown() => TestEnv.RemoveFileSystemWritePAT();
+
     [Test]
     public async Task remote_archive_and_unarchive_Async()
     {
@@ -82,17 +89,17 @@ public class RemoteArchiveTests
             logs.ShouldContain( l => l.Contains( "there is nothing to remove" ) );
         }
 
-        // An uncommitted file.
+        // An uncommitted file: a dirty working folder is always refused.
         File.WriteAllText( clone.AppendPart( "Unpushed.txt" ), "Not pushed." );
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive" )).ShouldBeFalse();
-            logs.ShouldContain( l => l.Contains( "has unpushed work: the working folder has uncommitted changes" ) );
+            logs.ShouldContain( l => l.StartsWith( "Repository 'CKt-ActivityMonitor' has uncommitted changes" ) );
         }
         File.ReadAllText( worldFile ).ShouldContain( "CKt-ActivityMonitor", customMessage: "Nothing has been removed." );
         Directory.Exists( clone ).ShouldBeTrue();
 
-        // A commit that no remote branch contains.
+        // A commit that no remote branch contains: with --no-push, it would be lost.
         string branchName;
         using( var r = new Repository( clone ) )
         {
@@ -103,15 +110,11 @@ public class RemoteArchiveTests
         }
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive" )).ShouldBeFalse();
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive", "--no-push" )).ShouldBeFalse();
             logs.ShouldContain( l => l.Contains( $"has unpushed work: branch '{branchName}' has 1 commit(s) that no remote branch contains" ) );
         }
 
-        // Without unpushed work, the repository is removed and its remote archived (here, a warning).
-        using( var r = new Repository( clone ) )
-        {
-            r.Reset( ResetMode.Hard, "HEAD~1" );
-        }
+        // By default, the commit is pushed: the repository is removed and its remote archived (here, a warning).
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive" )).ShouldBeTrue();

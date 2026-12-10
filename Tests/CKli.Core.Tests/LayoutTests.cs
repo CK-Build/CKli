@@ -144,6 +144,41 @@ public class LayoutTests
 
     }
 
+    /// <summary>
+    /// "layout xif" never removes a missing repository from the World: "repo remove" checks that a repository can
+    /// leave the World (its published versions), this needs its clone.
+    /// </summary>
+    [Test]
+    public async Task layout_xif_keeps_a_missing_repository_Async()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var remotes = TestEnv.OpenRemotes( "CKt" );
+
+        // ckli clone file:///.../CKt-Stack
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "clone", remotes.StackUri )).ShouldBeTrue();
+        // cd CKt
+        context = context.ChangeDirectory( "CKt" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "add", remotes.GetUriFor( "CKt-ActivityMonitor" ) )).ShouldBeTrue();
+        var worldFile = context.CurrentStackPath.AppendPart( "CKt.xml" );
+        File.ReadAllText( worldFile ).ShouldContain( "CKt-ActivityMonitor" );
+
+        TestEnv.DeleteFolder( context.CurrentDirectory.Combine( "CKt-ActivityMonitor" ) );
+
+        // ckli layout xif
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "layout", "xif" )).ShouldBeTrue();
+            logs.ShouldContain( l => l.StartsWith( "Repository 'CKt-ActivityMonitor' (" )
+                                     && l.Contains( "is missing: 'layout xif' doesn't remove a repository from the World." )
+                                     && l.Contains( "then 'ckli repo remove CKt-ActivityMonitor' to remove it." ) );
+        }
+        File.ReadAllText( worldFile ).ShouldContain( "CKt-ActivityMonitor", customMessage: "Still in the World." );
+
+        // ckli layout fix clones it back.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "layout", "fix" )).ShouldBeTrue();
+        File.Exists( context.CurrentDirectory.Combine( "CKt-ActivityMonitor/CKt-ActivityMonitor.sln" ) ).ShouldBeTrue();
+    }
+
     [Test]
     public async Task layout_xif_new_project_Async()
     {
