@@ -88,47 +88,10 @@ sealed class CKliPush : Command
                 var repos = all
                      ? world.GetAllDefinedRepo( monitor )
                      : world.GetAllDefinedRepo( monitor, context.CurrentDirectory );
-                if( repos == null )
-                {
-                    success = false;
-                }
-                else
-                {
-                    // Even if we "continue on error", if pull fails, we don't push.
-                    // Instead of working branch per branch, we pull (fetch-merge) all branches
-                    // first and then push them (CKliPull.DoPullAsync fetches all remote branches and then
-                    // merges them).
-                    // The pull associates the untracked branches to their existing "origin" branch: the ones that
-                    // remain untracked have no remote branch yet. The Pushing event names the ones that must be
-                    // pushed anyway.
-                    (bool Success, IReadOnlySet<string>? Names) trackedBranchNames = default;
-                    if( await CKliPull.DoPullAsync( monitor, world, context.Screen, repos, withTags: false, maxDop, continueOnError, branch, dryRun: false, setJsonData: true, scopeAlive )
-                                      .ConfigureAwait( false )
-                        && (trackedBranchNames = await RaisePushingAsync( monitor, context, world, repos ).ConfigureAwait( false )).Success )
-                    {
-                        // Repositories are independent: they are pushed in parallel, exactly like they have
-                        // just been pulled. Each of them is pushed by a single network operation (see PushOne).
-                        using( monitor.OpenInfo( $"Pushing {repos.Count} repositories ({(maxDop <= 0 ? "parallel" : $"--max-dop {maxDop}")})." ) )
-                        {
-                            var pool = new ActivityMonitorAsyncPool( maxDop <= 0 ? int.MaxValue : maxDop );
-                            // SoftStop: on error, the started repositories end but no new one is pushed.
-                            success &= await pool.ParallelAsync( repos,
-                                                                 ( monitor, repo, cancellation ) => PushOne( monitor, repo, trackedBranchNames.Names ),
-                                                                 continueOnError ? ParallelErrorBehavior.Ignore : ParallelErrorBehavior.SoftStop,
-                                                                 scopeAlive )
-                                                 .ConfigureAwait( false );
-                        }
-                        // The status after the push replaces the one after the pull.
-                        if( context.Screen is JsonScreen json )
-                        {
-                            json.SetData( "repos", Repo.ToJson( repos, refreshStatus: true ) );
-                        }
-                    }
-                    else
-                    {
-                        success = false;
-                    }
-                }
+                success = repos != null
+                          && await PullAndPushAsync( monitor, context, world, repos, maxDop, continueOnError, branch, setJsonData: true, scopeAlive )
+                                    .ConfigureAwait( false )
+                          && success;
             }
             return stack.Close( monitor ) && success;
         }
@@ -137,6 +100,56 @@ sealed class CKliPush : Command
             // On error, don't save a dirty World's DefinitionFile.
             stack.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Pulls the repositories, then pushes their branches that track an "origin" branch (and the ones that the
+    /// <see cref="WorldEvents.Pushing"/> handlers name). Used by "ckli push" and "ckli repo remove".
+    /// </summary>
+    /// <returns>True on success, false on error. When the pull fails, nothing is pushed.</returns>
+    internal static async Task<bool> PullAndPushAsync( IActivityMonitor monitor,
+                                                       CKliEnv context,
+                                                       World world,
+                                                       IReadOnlyList<Repo> repos,
+                                                       int maxDop,
+                                                       bool continueOnError,
+                                                       string? branch,
+                                                       bool setJsonData,
+                                                       CancellationToken scopeAlive )
+    {
+        // Even if we "continue on error", if pull fails, we don't push.
+        // Instead of working branch per branch, we pull (fetch-merge) all branches
+        // first and then push them (CKliPull.DoPullAsync fetches all remote branches and then
+        // merges them).
+        // The pull associates the untracked branches to their existing "origin" branch: the ones that
+        // remain untracked have no remote branch yet. The Pushing event names the ones that must be
+        // pushed anyway.
+        (bool Success, IReadOnlySet<string>? Names) trackedBranchNames = default;
+        if( !await CKliPull.DoPullAsync( monitor, world, context.Screen, repos, withTags: false, maxDop, continueOnError, branch, dryRun: false, setJsonData, scopeAlive )
+                           .ConfigureAwait( false )
+            || !(trackedBranchNames = await RaisePushingAsync( monitor, context, world, repos ).ConfigureAwait( false )).Success )
+        {
+            return false;
+        }
+        bool success;
+        // Repositories are independent: they are pushed in parallel, exactly like they have
+        // just been pulled. Each of them is pushed by a single network operation (see PushOne).
+        using( monitor.OpenInfo( $"Pushing {repos.Count} repositories ({(maxDop <= 0 ? "parallel" : $"--max-dop {maxDop}")})." ) )
+        {
+            var pool = new ActivityMonitorAsyncPool( maxDop <= 0 ? int.MaxValue : maxDop );
+            // SoftStop: on error, the started repositories end but no new one is pushed.
+            success = await pool.ParallelAsync( repos,
+                                                ( monitor, repo, cancellation ) => PushOne( monitor, repo, trackedBranchNames.Names ),
+                                                continueOnError ? ParallelErrorBehavior.Ignore : ParallelErrorBehavior.SoftStop,
+                                                scopeAlive )
+                                .ConfigureAwait( false );
+        }
+        // The status after the push replaces the one after the pull.
+        if( setJsonData && context.Screen is JsonScreen json )
+        {
+            json.SetData( "repos", Repo.ToJson( repos, refreshStatus: true ) );
+        }
+        return success;
     }
 
     static async Task<(bool Success, IReadOnlySet<string>? Names)> RaisePushingAsync( IActivityMonitor monitor,

@@ -611,7 +611,7 @@ more from it:
 - **archiving a repository** and **changing its default branch** —
   [`remote stack migrate`](CKliCommands/README.md#remote-stack-migrate-newurl),
   [`remote archive`/`remote unarchive`](CKliCommands/README.md#remote-archive-url-and-remote-unarchive-name-or-url),
-  [`repo remove --archive`](CKliCommands/README.md#repo-remove-name-or-url---archive---allow-lts) and the publication (which
+  [`repo remove --archive`](CKliCommands/README.md#repo-remove-name-or-url---no-push---archive---allow-alive-versions---allow-lts) and the publication (which
   doesn't fail when the key cannot change the default branch: it lists the repositories in a single warning at the
   end);
 - **creating, uploading to and finalizing releases** — the `Publish` plugin.
@@ -732,6 +732,12 @@ happens before any plugin exists: its merge is `StackRepository.MergedPaths`, re
 created remote repository gets this default branch, the initial commit of an empty repository is created on it
 (rather than on the `init.defaultBranch` of the git configuration), and `repo create` pushes it and makes it the
 remote's default branch. `WorldEvents.RepoAdded` follows, once the repository is cloned.
+
+`WorldEvents.RepoRemoving` is raised by `ckli repo remove` before anything is changed, with the loaded
+`RepoRemovingEventArgs.Repo`: a handler refuses the removal with `SetFailed()` (the HotZone plugin refuses a
+repository whose published versions are still alive). `AllowAliveVersions` (`--allow-alive-versions`) asks the
+handlers to only warn. A loaded Repo prevents the layout from changing (`World.CanChangeLayout`): the command
+disposes this World and removes the repository from a new one, opened without the plugins.
 
 `WorldEvents.Pushing` is raised by `ckli push` once the Repos have been pulled, before they are pushed. Only the
 local branches that track an `origin` branch are pushed: a handler calls `PushingEventArgs.EnsureTracking( name )`

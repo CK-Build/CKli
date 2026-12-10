@@ -361,7 +361,7 @@ The new repository is created private or public according to the Stack: see
 As for `repo add`, `--allow-lts` is required when the current World is a LTS one, and a `push` (typically
 with `--stack-only`) publishes the addition.
 
-### `repo remove <name or url> --archive --allow-lts`
+### `repo remove <name or url> --no-push --archive --allow-alive-versions --allow-lts`
 Removes an existing Repo from the current world.
 
 If the current World is a LTS one (`CK@Net8`), `--allow-lts` must be specified because
@@ -371,12 +371,34 @@ This deletes the local repository, updates the World's definition file in
 the Stack repository and creates a commit. To publish this removal, a `push` (typically
 with `--stack-only`) must be executed.
 
-Without `--archive`, the local clone is deleted without any check: its unpushed work is lost.
+**Nothing is lost by default:**
+- A dirty working folder is refused (an unreadable status counts as dirty): its uncommitted changes would be lost.
+  This holds with `--no-push`.
+- The repository is pushed first, the way `push` does it for this repository: a pull, then its branches that track a
+  remote branch, and the ones that the plugins name (the `WorldEvents.Pushing` event, the Branch Model ones). A failed
+  pull or push removes nothing. `--no-push` skips this: the unpushed commits are knowingly dropped.
+- The folder is first moved out of the World, into the git ignored `$Local/RemovedRepositories/` folder of the World:
+  when it can't be moved (a process holds one of its files, typically a `dotnet` build server), nothing is changed.
+  The definition file is then updated and committed, and the moved folder is deleted (a failure there is only a
+  warning: the folder is deleted by the next removal of a repository of the same name).
+
+**The plugins check first that the repository can leave the World** (the `WorldEvents.RepoRemoving` event, raised
+with the loaded Repo before anything is changed). With the Standard Plugins, a repository whose published versions are
+still alive is refused: they may need a fix, that can't be done once the repository has left the World. The alive
+versions are listed with what to do: deprecate them (`version deprecate`), and when the current version is one of
+them, retire the projects and publish the tombstones first (see the HotZone plugin's
+[`project retire`](../../StandardPlugins/CKli.HotZone.Plugin/README.md#how-project-retire)).
+`--allow-alive-versions` removes the repository anyway: the alive versions are only a warning.
+A repository that is not cloned is cloned back to be checked; with `--allow-alive-versions`, it is removed without
+being cloned nor checked.
+
+A loaded Repo prevents the layout from changing: once checked, the repository is removed by a new World opened
+without the plugins.
 
 With `--archive`, the remote repository is archived once the repository is removed from the World (see
-`remote archive`): an archived remote is read-only, so the clone must first have no unpushed work — no
-uncommitted change, no stash, and no local branch with commits that no remote-tracking branch contains (as of the
-last fetch). Otherwise the command fails before anything is removed. When the hosting provider cannot archive (the
+`remote archive`): an archived remote is read-only, so once pushed the clone must have no unpushed work left — no
+stash, and no local branch with commits that no remote-tracking branch contains (a branch that tracks no remote
+branch, or everything with `--no-push`). Otherwise the command fails before anything is removed. When the hosting provider cannot archive (the
 file system one cannot), this only emits a warning. When the archive itself fails, the removal stays done and the
 error gives the `remote archive <url>` to run.
 
@@ -397,6 +419,9 @@ and `layout xif` never adds them to the definition file.
 ### `layout xif`
 Opposite of `fix`: consider the current folders and repositories to be the "right" definition of the World.
 The World's definition file is updated and a commit is done in the Stack repository.
+
+A missing repository is **not** removed from the World: a warning says to clone it back (`layout fix`) and to
+remove it with `repo remove`, which checks that it can leave the World (this needs its clone).
 
 To publish this update, a `push` (typically with `--stack-only`) must be executed.
 
