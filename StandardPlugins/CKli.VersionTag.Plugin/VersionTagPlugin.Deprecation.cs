@@ -31,34 +31,65 @@ public sealed partial class VersionTagPlugin
     public PerfectEvent<VersionDeprecatedEventArgs> VersionDeprecated => _versionDeprecated.PerfectEvent;
 
     /// <summary>
-    /// Deprecates the specified version.
+    /// Gets or sets the detector of the tombstones: the packages of the <see cref="VersionTagInfo.CurrentStable"/>
+    /// that can be deprecated. Without it, no package of the current version can be deprecated.
     /// </summary>
-    /// <param name="monitor"></param>
-    /// <param name="context"></param>
-    /// <param name="version"></param>
-    /// <param name="reason"></param>
-    /// <param name="days"></param>
-    /// <param name="immediate"></param>
-    /// <param name="allowUpdate"></param>
-    /// <returns></returns>
+    public ITombstoneDetector? TombstoneDetector { get; set; }
+
+    /// <summary>
+    /// Gets the packages of the current version that can't be deprecated: among the <paramref name="packages"/> (empty
+    /// for every produced package), the ones that are not already deprecated and are not tombstones.
+    /// </summary>
+    List<string> GetUndeprecatablePackages( IActivityMonitor monitor, TagCommit current, ImmutableArray<string> packages )
+    {
+        Throw.DebugAssert( current.BuildContentInfo != null );
+        var candidates = packages.IsDefaultOrEmpty ? current.BuildContentInfo.Produced : packages;
+        return candidates.Where( p => !(current.DeprecatedInfo?.IsDeprecated( p ) ?? false)
+                                      && !(TombstoneDetector?.IsTombstone( monitor, current, p ) ?? false) )
+                         .ToList();
+    }
+
+    /// <summary>
+    /// Deprecates the specified version, or some of its packages.
+    /// </summary>
     [Description( """
         Deprecates a version tag by ensuring that an associated "+deprecated" tag appears on the same commit and propagates this deprecation to all its downstream packages.
         The tag annotation contains the actual "Expiration" date at which the packages must be unlisted or deleted from any feeds: this must be set thanks to the --immediate flag or --days option.
+        With --package, only these packages of the version are deprecated: the propagation follows their consumers only.
+        With a branch name instead of a version (e.g. "dev/alpha" or "alpha"), every published version of this branch's line
+        (its prereleases and their CI builds) is deprecated in every repository of the World.
         """ )]
     [CommandPath( "version deprecate" )]
     public async Task<bool> DeprecateVersion( IActivityMonitor monitor,
                                               CKliEnv context,
-                                              [Description("The version to deprecate.")]
+                                              [Description("The version to deprecate, or a branch name to deprecate all its versions in the World.")]
                                               string version,
                                               [Description("""Appear in the tag annotation. Defaults to "(unspecified)".""")]
                                               string? reason = null,
                                               [Description("Specify the actual deprecation delay in days. This option excludes --immediate.")]
                                               string? days = null,
+                                              [Description("Deprecates only these packages produced by the version (the others stay regular).")]
+                                              [OptionName( "--package,-p" )]
+                                              string[]? package = null,
                                               [Description("Apply the deprecation immediately. This flag excludes --days.")]
                                               bool immediate = false,
                                               [Description("Allow the deprecated tag to already exist and updates it (must not already be expired).")]
                                               bool allowUpdate = false )
     {
+        if( !SVersion.TryParse( version, out _ ) )
+        {
+            var name = version.StartsWith( "dev/", StringComparison.Ordinal ) ? version.Substring( 4 ) : version;
+            var branch = _branchModel.BranchNamespace.Find( name );
+            if( branch != null )
+            {
+                if( package != null && package.Length > 0 )
+                {
+                    monitor.Error( "Option --package cannot be used with a branch name." );
+                    return false;
+                }
+                return await DeprecateBranchAsync( monitor, context, branch, reason, days, immediate, allowUpdate ).ConfigureAwait( false );
+            }
+        }
         // Before the actual deprecation that requires no version tag issue on any repository (because deprecation can touch multiple repositories),
         // we check that the version exists and is not a "local/" one.
         var repo = World.GetDefinedRepo( monitor, context.CurrentDirectory );
@@ -82,40 +113,189 @@ public sealed partial class VersionTagPlugin
             monitor.Error( $"Version 'v{version}' has not been published yet." );
             return false;
         }
-        if( tagCommit.IsFakeVersion )
+        // A "--ci.0" is a second name of a release (same commit, same build). When its base is a published version,
+        // the base's deprecation covers it. When its base is a "+fake", it is the only published name of the release.
+        bool isCI0Name = tagCommit.CI0Version != null && v == tagCommit.CI0Version && v != tagCommit.Version;
+        if( isCI0Name && !tagCommit.IsFakeVersion )
         {
             monitor.Error( $"""
-                Version 'v{v}' is a '+fake' version.
+                Version 'v{v}' is the '--ci.0' name of 'v{tagCommit.Version}' (same commit, same build).
+                Deprecate 'v{tagCommit.Version}': it covers 'v{v}'.
+                """ );
+            return false;
+        }
+        if( tagCommit.IsFakeVersion && !isCI0Name )
+        {
+            var published = tagCommit.CI0Version != null ? $"{Environment.NewLine}Its published name is 'v{tagCommit.CI0Version}'." : "";
+            monitor.Error( $"""
+                Version 'v{v}' is a '+fake' version.{published}
                 You can use 'ckli tag delete' to remove the tag if needed.
                 """ );
             return false;
         }
-        // The alive version is the one the consumers use today. Deprecating it would leave this repository
-        // with nothing usable at all, so the replacement must be published first: once it is, this version
-        // is no longer the alive one and this deprecation is allowed.
+        Throw.DebugAssert( tagCommit.BuildContentInfo != null );
+        var packages = ImmutableArray<string>.Empty;
+        if( package != null && package.Length > 0 )
+        {
+            var produced = tagCommit.BuildContentInfo.Produced;
+            var b = ImmutableArray.CreateBuilder<string>();
+            foreach( var p in package.SelectMany( p => p.Split( ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries ) ) )
+            {
+                var found = produced.FirstOrDefault( id => id.Equals( p, StringComparison.OrdinalIgnoreCase ) );
+                if( found == null )
+                {
+                    monitor.Error( $"Version 'v{v}' of '{repo.DisplayPath}' didn't produce package '{p}'. It produced: {produced.Concatenate()}." );
+                    return false;
+                }
+                b.Add( found );
+            }
+            // Deprecating every produced package is deprecating the whole release.
+            if( !produced.All( id => b.Contains( id ) ) )
+            {
+                packages = b.ToImmutable();
+            }
+        }
+        // The current version is the one the consumers use today. Deprecating its packages would leave this
+        // repository with nothing usable, so a replacement must be published first: once it is, this version
+        // is no longer the current one and this deprecation is allowed. Its tombstones are the exception: they
+        // only tell that a package is retired, they must die like the others.
         //
         // This only guards the CREATION of a deprecation. A deprecation is irreversible - only its "when"
-        // can be changed - so an alive version that already carries a "+deprecated" tag must remain
-        // updatable. Both this guard and the way "ckli build" rebuilds a deprecated version make that state
-        // unreachable, but if a manual tag edit produces it, the expiration must still be fixable.
-        if( !tagCommit.IsDeprecatedVersion && info.AliveStable == tagCommit )
+        // can be changed - so an already deprecated package of the current version must remain updatable.
+        if( info.CurrentStable == tagCommit )
+        {
+            var blocked = GetUndeprecatablePackages( monitor, tagCommit, packages );
+            if( blocked.Count > 0 )
+            {
+                monitor.Error( $"""
+                    Version 'v{v}' is the current version of '{repo.DisplayPath}': its package(s) '{blocked.Concatenate( "', '" )}' cannot be deprecated.
+                    Publish a newer version first, or retire them ('ckli project retire') and publish their tombstones.
+                    """ );
+                return false;
+            }
+        }
+        if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay ) )
+        {
+            return false;
+        }
+        return await DeprecateAsync( monitor, context, [(tagCommit, packages)], reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+    }
+
+    /// <summary>
+    /// Deprecates every published instance of a package.
+    /// </summary>
+    [Description( """
+        Deprecates every published version of a package: each version that produced it gets a "+deprecated" tag entry for this package only, and the deprecation propagates to the consumers of the package.
+        The current version of the repository that produces it is skipped (it cannot be deprecated). The versions in which the package is already deprecated are skipped unless --allow-update is specified.
+        """ )]
+    [CommandPath( "package deprecate" )]
+    public async Task<bool> DeprecatePackage( IActivityMonitor monitor,
+                                              CKliEnv context,
+                                              [Description("The package identifier.")]
+                                              string packageId,
+                                              [Description("""Appear in the tag annotation. Defaults to "(unspecified)".""")]
+                                              string? reason = null,
+                                              [Description("Specify the actual deprecation delay in days. This option excludes --immediate.")]
+                                              string? days = null,
+                                              [Description("Apply the deprecation immediately. This flag excludes --days.")]
+                                              bool immediate = false,
+                                              [Description("Updates the versions in which the package is already deprecated (unless expired).")]
+                                              bool allowUpdate = false )
+    {
+        if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay ) )
+        {
+            return false;
+        }
+        if( !TryGetAllWithoutIssue( monitor, out var allInfos ) )
+        {
+            return false;
+        }
+        var roots = new List<(TagCommit, ImmutableArray<string>)>();
+        foreach( var info in allInfos )
+        {
+            foreach( var tc in info.AllTagCommits.OrderByDescending( tc => tc.Version ) )
+            {
+                if( (tc.IsFakeVersion && tc.CI0Version == null) || tc.IsBuildingOrLocal || tc.BuildContentInfo == null ) continue;
+                var id = tc.BuildContentInfo.Produced.FirstOrDefault( id => id.Equals( packageId, StringComparison.OrdinalIgnoreCase ) );
+                if( id == null ) continue;
+                var packages = tc.BuildContentInfo.Produced.Length == 1 ? ImmutableArray<string>.Empty : [id];
+                if( tc.DeprecatedInfo != null && tc.DeprecatedInfo.IsDeprecated( id ) )
+                {
+                    if( tc.DeprecatedInfo.IsExpired( id ) || !allowUpdate || tc.DeprecatedInfo.FindEntry( packages ) == null )
+                    {
+                        monitor.Trace( $"Package '{id}' is already deprecated in '{info.Repo.DisplayPath}/v{tc.Version}'." );
+                        continue;
+                    }
+                }
+                else if( info.CurrentStable == tc && GetUndeprecatablePackages( monitor, tc, [id] ).Count > 0 )
+                {
+                    monitor.Info( ScreenType.ScreenTag, $"Skipping 'v{tc.Version}': it is the current version of '{info.Repo.DisplayPath}' and '{id}' is not a tombstone." );
+                    continue;
+                }
+                roots.Add( (tc, packages) );
+            }
+        }
+        if( roots.Count == 0 )
+        {
+            monitor.Info( ScreenType.ScreenTag, $"No published version of package '{packageId}' to deprecate." );
+            return true;
+        }
+        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+    }
+
+    /// <summary>
+    /// Deprecates every published version of a branch's line in every repository of the World.
+    /// </summary>
+    async Task<bool> DeprecateBranchAsync( IActivityMonitor monitor,
+                                           CKliEnv context,
+                                           BranchModel.Plugin.BranchName branch,
+                                           string? reason,
+                                           string? days,
+                                           bool immediate,
+                                           bool allowUpdate )
+    {
+        if( branch.VersionKind == CSVersionKind.Stable )
         {
             monitor.Error( $"""
-                Version 'v{v}' is the current version of '{repo.DisplayPath}': it cannot be deprecated.
-                Publish a newer version first, then deprecate 'v{v}'.
+                Branch '{branch.Name}' is the stable branch: its versions can't be deprecated as a whole (the current versions can't be deprecated).
+                Deprecate versions ('ckli version deprecate <version>') or packages ('ckli package deprecate <package>').
                 """ );
             return false;
         }
-
-        // Now, lets start by building the version database.
-        var releaseDatabase = EnsureDatabase( monitor );
-        if( releaseDatabase == null )
+        if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay )
+            || !TryGetAllWithoutIssue( monitor, out var allInfos ) )
         {
             return false;
         }
-        // Now, we know that there's no issue on our starting repository.
-        Throw.DebugAssert( !info.HasIssue );
-        int daysDelay = -1;
+        var roots = new List<(TagCommit, ImmutableArray<string>)>();
+        foreach( var info in allInfos )
+        {
+            foreach( var tc in info.AllTagCommits.OrderByDescending( tc => tc.Version ) )
+            {
+                if( (tc.IsFakeVersion && tc.CI0Version == null) || tc.IsBuildingOrLocal || tc.BuildContentInfo == null ) continue;
+                // A release whose base is a "+fake" is published under its "--ci.0" name.
+                var v = tc.IsFakeVersion ? tc.CI0Version! : tc.Version.SetBuildMetaData( null );
+                if( !branch.Match( v ) || info.CurrentStable == tc ) continue;
+                if( tc.IsDeprecatedVersion && (!allowUpdate || tc.DeprecatedInfo!.HasExpired || tc.DeprecatedInfo.FindEntry( [] ) == null) )
+                {
+                    monitor.Trace( $"'{info.Repo.DisplayPath}/v{v}' is already deprecated." );
+                    continue;
+                }
+                roots.Add( (tc, ImmutableArray<string>.Empty) );
+            }
+        }
+        if( roots.Count == 0 )
+        {
+            monitor.Info( ScreenType.ScreenTag, $"No published version of branch '{branch.Name}' to deprecate." );
+            return true;
+        }
+        monitor.Info( ScreenType.ScreenTag, $"Deprecating {roots.Count} version(s) of branch '{branch.Name}'." );
+        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+    }
+
+    static bool TryGetDaysDelay( IActivityMonitor monitor, string? days, bool immediate, out int daysDelay )
+    {
+        daysDelay = -1;
         if( immediate )
         {
             if( days != null )
@@ -133,276 +313,380 @@ public sealed partial class VersionTagPlugin
                 return false;
             }
         }
-        // Ensures that:
-        //  - The +deprecated tag exists in this repo (creates or updates it).
-        //  - And that it appears in the PersistentDeferredPushRefSpecs ("+refs/tags/...").
-        //  - And if HasExpired, the deprecated tag version appears in the PersistentDeferredPushRefSpecs (in order to remove it ":refs/tags/...").
-        // These are persistent: the deprecation is locally complete, if the push below fails, the next push publishes it.
-        DeprecatedTagInfo? tagInfo = EnsureRootDeprecatedTag( monitor, tagCommit, reason, daysDelay, allowUpdate );
-        if( tagInfo == null )
+        return true;
+    }
+
+    /// <summary>
+    /// Deprecates the roots (a release and the packages to deprecate in it, empty for the whole release),
+    /// propagates the deprecations, pushes the tags and raises <see cref="VersionDeprecated"/>.
+    /// </summary>
+    async Task<bool> DeprecateAsync( IActivityMonitor monitor,
+                                     CKliEnv context,
+                                     IReadOnlyList<(TagCommit TagCommit, ImmutableArray<string> Packages)> roots,
+                                     string? reason,
+                                     int daysDelay,
+                                     bool allowUpdate,
+                                     IReadOnlyDictionary<TagCommit, string>? rootReasons = null )
+    {
+        // Now, lets start by building the version database.
+        var releaseDatabase = EnsureDatabase( monitor );
+        if( releaseDatabase == null )
         {
             return false;
         }
-        var releaseInfo = releaseDatabase.GetReleaseInfo( monitor, tagCommit, v.CINumber == 0 );
-        var visited = new HashSet<RepoReleaseInfo>() { releaseInfo };
         // "visited" is what the propagation reached: a release with no version tag left, or a "+fake" one,
         // is added to it but is NOT deprecated (the propagation stops there with a warning). Only the
         // releases that actually carry a "+deprecated" tag can be mirrored, hence this second collection.
-        var deprecated = new List<RepoReleaseInfo>() { releaseInfo };
-        bool success = EnsureImpliedDeprecatedTag( monitor, releaseInfo, visited, deprecated, path: [releaseInfo], tagInfo.DaysDelay, tagInfo.Expiration );
-
+        var visited = new HashSet<RepoReleaseInfo>();
+        var deprecated = new List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)>();
+        DeprecationEntry? firstEntry = null;
+        bool success = true;
+        foreach( var (tagCommit, packages) in roots )
+        {
+            // A release whose base is a "+fake" is its "--ci.0".
+            var releaseInfo = releaseDatabase.GetReleaseInfo( monitor, tagCommit, ci0version: tagCommit.IsFakeVersion );
+            // A root may have been reached by the propagation from a previous root (a CI build of a deprecated version).
+            if( !visited.Add( releaseInfo ) )
+            {
+                continue;
+            }
+            // Ensures that:
+            //  - The +deprecated tag exists in this repo (creates or updates it).
+            //  - And that it appears in the PersistentDeferredPushRefSpecs ("+refs/tags/...").
+            //  - And if the release is dead, the version tag appears in the PersistentDeferredPushRefSpecs (in order to remove it ":refs/tags/...").
+            // These are persistent: the deprecation is locally complete, if the push below fails, the next push publishes it.
+            var entry = EnsureRootDeprecatedTag( monitor, tagCommit, packages, rootReasons?.GetValueOrDefault( tagCommit ) ?? reason, daysDelay, allowUpdate );
+            if( entry == null )
+            {
+                success = false;
+                break;
+            }
+            firstEntry ??= entry;
+            deprecated.Add( (releaseInfo, packages) );
+            success &= EnsureImpliedDeprecatedTag( monitor,
+                                                   releaseInfo,
+                                                   packages,
+                                                   visited,
+                                                   deprecated,
+                                                   path: [ToPathText( releaseInfo, packages )],
+                                                   entry.DaysDelay,
+                                                   entry.Expiration );
+        }
         using( monitor.OpenInfo( $"Pushing tags creation (and suppression if any) to remote origin repositories." ) )
         {
-            foreach( var r in visited )
+            foreach( var r in visited.Select( r => r.Repo ).Distinct() )
             {
-                success &= r.Repo.GitRepository.PushTags( monitor, [] );
+                success &= r.GitRepository.PushTags( monitor, [] );
             }
         }
-        // The deprecation is now public: whatever mirrors it can be updated.
-        var e = new VersionDeprecatedEventArgs( monitor, context, World, releaseInfo, tagInfo, [.. deprecated] );
-        if( !await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false ) )
+        if( firstEntry != null )
         {
-            success = false;
+            // The deprecation is now public: whatever mirrors it can be updated.
+            var e = new VersionDeprecatedEventArgs( monitor, context, World, firstEntry, [.. deprecated] );
+            if( !await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false ) )
+            {
+                success = false;
+            }
+            // An immediate deprecation is cleaned now (the profiles have been handled by the event).
+            if( success && firstEntry.HasExpired )
+            {
+                success = await CleanupAsync( monitor,
+                                              context,
+                                              deprecated.Select( d => d.Release.TagCommit ).Distinct(),
+                                              dryRun: false,
+                                              raiseEvent: false ).ConfigureAwait( false );
+            }
         }
         return success;
     }
 
-    internal static DeprecatedTagInfo? EnsureRootDeprecatedTag( IActivityMonitor monitor,
-                                                                TagCommit existing,
-                                                                string? reason,
-                                                                int daysDelay,
-                                                                bool allowUpdate )
+    static string ToPathText( RepoReleaseInfo r, ImmutableArray<string> packages )
     {
-        var tagInfo = existing.DeprecatedInfo;
-        if( tagInfo == null )
+        var s = $"{r.Repo.DisplayPath}/{r.Version}";
+        return packages.IsDefaultOrEmpty ? s : $"{s} ({packages.Concatenate()})";
+    }
+
+    /// <summary>
+    /// Ensures the entry of the root of a deprecation for the packages (empty for the whole release): creates it
+    /// or updates it (--allow-update). Returns the entry that drives the propagation, null on error.
+    /// </summary>
+    internal static DeprecationEntry? EnsureRootDeprecatedTag( IActivityMonitor monitor,
+                                                               TagCommit existing,
+                                                               ImmutableArray<string> packages,
+                                                               string? reason,
+                                                               int daysDelay,
+                                                               bool allowUpdate )
+    {
+        Throw.DebugAssert( "We used GetWithoutIssue and existing is not a +fake.", existing.BuildContentInfo != null );
+        var info = existing.DeprecatedInfo;
+        var entry = info?.FindEntry( packages );
+        var what = packages.IsDefaultOrEmpty ? $"'v{existing.Version}'" : $"Package(s) '{packages.Concatenate( "', '" )}' of 'v{existing.Version}'";
+        // Normalize empty reason to null.
+        reason = string.IsNullOrWhiteSpace( reason ) ? null : reason;
+        if( entry == null )
         {
             if( daysDelay == -1 )
             {
                 monitor.Error( "To create a new deprecation tag, flag --immediate or option --days must be specified." );
                 return null;
             }
-            return CreateDeprecationTag( monitor, existing, reason, daysDelay );
+            entry = new DeprecationEntry( DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) ),
+                                          daysDelay,
+                                          reason ?? DeprecatedTagInfo.UnspecifiedReason,
+                                          packages );
         }
-        if( tagInfo.HasExpired )
+        else
         {
-            monitor.Warn( $"""
-            Version 'v{existing.Version}' has already expired:
-            {existing.TagMessage}
+            if( entry.HasExpired )
+            {
+                monitor.Warn( $"""
+                {what} has already expired:
+                {existing.DeprecatedTag?.Annotation?.Message}
 
-            """ );
-            // We return the expired tagInfo.
-            return tagInfo;
-        }
-        // Updated +deprecated tag.
-        if( !allowUpdate )
-        {
-            monitor.Error( $"""
-                This version is already 'v{existing.Version}':
-                {existing.TagMessage}
-
-                Use --allow-update to update it.
                 """ );
-            return null;
-        }
-        // Normalize empty reason to null.
-        reason = string.IsNullOrWhiteSpace( reason ) ? null : reason;
-        if( daysDelay == -1 && reason == null )
-        {
-            monitor.Error( $"""
-                To update 'v{existing.Version}', at least --immediate, --days and/or --reason must be specified.
-                """ );
-            return null;
-        }
-        var newExpiration = daysDelay != -1
-                                ? DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) )
-                                : tagInfo.Expiration;
+                return entry;
+            }
+            if( !allowUpdate )
+            {
+                monitor.Error( $"""
+                    {what} is already deprecated in 'v{existing.Version}':
+                    {existing.DeprecatedTag?.Annotation?.Message}
 
-        return newExpiration == tagInfo.Expiration && (reason == null || reason == tagInfo.Reason)
-                ? tagInfo
-                : UpdateExistingDeprecationTag( monitor, existing, tagInfo, reason, daysDelay, newExpiration );
+                    Use --allow-update to update it.
+                    """ );
+                return null;
+            }
+            if( daysDelay == -1 && reason == null )
+            {
+                monitor.Error( $"""
+                    To update the deprecation of {what}, at least --immediate, --days and/or --reason must be specified.
+                    """ );
+                return null;
+            }
+            var newExpiration = daysDelay != -1
+                                    ? DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) )
+                                    : entry.Expiration;
+            if( newExpiration == entry.Expiration && (reason == null || reason == entry.Reason) )
+            {
+                return entry;
+            }
+            entry = new DeprecationEntry( newExpiration,
+                                          daysDelay != -1 ? daysDelay : entry.DaysDelay,
+                                          reason ?? entry.Reason,
+                                          packages );
+        }
+        var newInfo = info?.SetEntry( entry ) ?? new DeprecatedTagInfo( existing.BuildContentInfo, [entry] );
+        return WriteDeprecatedTag( monitor, existing, newInfo ) ? entry : null;
     }
 
-    // This is used by UpdateExistingDeprecationTag and CreateDeprecationTag: this pushes the
-    // tag creation/update to the origin remote.
-    static bool AddTag( IActivityMonitor monitor, Repo repo, TagCommit existing, DeprecatedTagInfo tagInfo, string name )
+    /// <summary>
+    /// Writes (creates or updates) the "+deprecated" tag of a release and, when the release is dead, removes its
+    /// regular version tag. Both are pushed by the persistent deferred push ref specs.
+    /// </summary>
+    static bool WriteDeprecatedTag( IActivityMonitor monitor, TagCommit existing, DeprecatedTagInfo info )
     {
-        repo.GitRepository.Repository.Tags.Add( name,
-                                                existing.Commit,
-                                                repo.GitRepository.Committer,
-                                                tagInfo.ToString(),
-                                                allowOverwrite: true );
-        return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$"+refs/tags/{name}"] );
-    }
-
-    static DeprecatedTagInfo? UpdateExistingDeprecationTag( IActivityMonitor monitor,
-                                                            TagCommit existingCommit,
-                                                            DeprecatedTagInfo existingTagInfo,
-                                                            string? reason,
-                                                            int daysDelay,
-                                                            DateOnly expiration )
-    {
-        existingTagInfo = new DeprecatedTagInfo( existingTagInfo.ContentInfo,
-                                                 expiration,
-                                                 daysDelay != -1 ? daysDelay : existingTagInfo.DaysDelay,
-                                                 reason ?? existingTagInfo.Reason );
-
-        var name = existingCommit.Tag.FriendlyName;
-        var repo = existingCommit.Repo;
-        if( !AddTag( monitor, repo, existingCommit, existingTagInfo, name ) )
+        var repo = existing.Repo;
+        bool isNew = existing.DeprecatedTag == null;
+        // A release whose base is a "+fake" is published under its "--ci.0" name only.
+        var name = existing.DeprecatedTag?.FriendlyName
+                   ?? (existing.IsFakeVersion ? $"v{existing.CI0Version}+deprecated" : $"v{existing.Version}+deprecated");
+        var tag = repo.GitRepository.Repository.Tags.Add( name,
+                                                          existing.Commit,
+                                                          repo.GitRepository.Committer,
+                                                          info.ToString(),
+                                                          allowOverwrite: true );
+        existing.UpdateDeprecation( tag, info );
+        if( !repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$"+refs/tags/{name}"] ) )
         {
-            return null;
+            return false;
         }
-        if( existingTagInfo.HasExpired )
+        if( info.HasExpired )
         {
-            var n = existingCommit.Version.SetBuildMetaData( null ).ToString();
-            var vN = 'v' + n;
-            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{vN}' tag (from local and remote) in '{repo.DisplayPath}'." );
-
+            // The regular names of the release: its version (unless it is a "+fake") and its "--ci.0".
+            var names = new List<string>();
+            if( !existing.IsFakeVersion )
+            {
+                var n = existing.Version.SetBuildMetaData( null ).ToString();
+                names.Add( n );
+                names.Add( 'v' + n );
+            }
+            if( existing.CI0Version != null )
+            {
+                var n = existing.CI0Version.ToString();
+                names.Add( n );
+                names.Add( 'v' + n );
+            }
+            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{names.Where( n => n[0] == 'v' ).Concatenate( "', '" )}' tag (from local and remote) in '{repo.DisplayPath}'." );
             var localTags = repo.GitRepository.Repository.Tags;
-            if( localTags[n] != null )
+            foreach( var n in names )
             {
-                localTags.Remove( n );
+                if( localTags[n] != null )
+                {
+                    localTags.Remove( n );
+                }
             }
-            if( localTags[vN] != null )
-            {
-                localTags.Remove( vN );
-            }
-            if( !repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$":refs/tags/{n}", $":refs/tags/{vN}"] ) )
-            {
-                return null;
-            }
+            return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, names.Select( n => $":refs/tags/{n}" ).ToArray() );
         }
-        else
-        {
-            monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been updated in '{repo.DisplayPath}'." );
-        }
-        return existingTagInfo;
-    }
-
-    static DeprecatedTagInfo? CreateDeprecationTag( IActivityMonitor monitor, TagCommit existing, string? reason, int daysDelay )
-    {
-        Throw.DebugAssert( "We used GetWithoutIssue and existing is not a +fake.", existing.BuildContentInfo != null );
-        var tagInfo = new DeprecatedTagInfo( existing.BuildContentInfo,
-                                             DateOnly.FromDateTime( DateTime.UtcNow.AddDays( daysDelay ) ),
-                                             daysDelay,
-                                             reason ?? DeprecatedTagInfo.UnspecifiedReason );
-
-        var name = $"v{existing.Version}+deprecated";
-        if( !AddTag( monitor, existing.Repo, existing, tagInfo, name ) )
-        {
-            return null;
-        }
-        if( tagInfo.HasExpired )
-        {
-            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{existing.Version.ParsedText}' tag (from local and remote) in '{existing.Repo.DisplayPath}'." );
-
-            var localTags = existing.Repo.GitRepository.Repository.Tags;
-            if( localTags[existing.Version.ParsedText] != null )
-            {
-                localTags.Remove( existing.Version.ParsedText );
-            }
-            if( !existing.Repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$":refs/tags/{existing.Version.ParsedText}"] ) )
-            {
-                return null;
-            }
-        }
-        else
-        {
-            monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been created in '{existing.Repo.DisplayPath}'." );
-        }
-        return tagInfo;
+        monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been {(isNew ? "created" : "updated")} in '{repo.DisplayPath}'." );
+        return true;
     }
 
     bool EnsureImpliedDeprecatedTag( IActivityMonitor monitor,
                                      RepoReleaseInfo origin,
+                                     ImmutableArray<string> originPackages,
                                      HashSet<RepoReleaseInfo> visited,
-                                     List<RepoReleaseInfo> deprecated,
-                                     List<RepoReleaseInfo> path,
+                                     List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
+                                     List<string> path,
                                      int daysDelay,
                                      DateOnly expiration )
     {
-        Throw.DebugAssert( path[^1] == origin );
-        foreach( var impact in origin.GetDirectConsumers( monitor ) )
+        // The "--ci.0" name of the release is the same build: its consumers are reached too.
+        var tc = origin.TagCommit;
+        if( tc.CI0Version != null && origin.Version != tc.CI0Version && _releaseDatabase != null )
         {
-            if( visited.Add( impact ) )
+            var ci0 = _releaseDatabase.GetReleaseInfo( monitor, tc, ci0version: true );
+            if( visited.Add( ci0 ) )
             {
-                var versionInfo = Get( monitor, impact.Repo );
-                Throw.DebugAssert( "No version issue on any repo.", !versionInfo.HasIssue );
-                if( !versionInfo.TryGetTagCommit( impact.Version, out var tagCommit ) )
-                {
-                    monitor.Warn( $"""
-                        Version tag 'v{impact.Version}' in '{impact.Repo.DisplayPath}' not found.
-                        {StoppingDeprecationMessage( monitor, impact )}
-                        """ );
-                }
-                else if( tagCommit.IsFakeVersion )
-                {
-                    monitor.Warn( $"""
-                        Tag 'v{impact.Version}' in '{impact.Repo.DisplayPath}' is a +fake one.
-                        {StoppingDeprecationMessage( monitor, impact )}
-                        """ );
-                }
-                else if( !tagCommit.IsDeprecatedVersion && versionInfo.AliveStable == tagCommit )
-                {
-                    // Same rule as the root of the deprecation (see DeprecateVersion): the version this
-                    // repository currently offers to its own consumers cannot be taken away from it. The
-                    // deprecation stops here rather than silently killing it - the repository must publish
-                    // a replacement first, and the propagation can then be replayed.
-                    monitor.Warn( $"""
-                        Version 'v{impact.Version}' is the current version of '{impact.Repo.DisplayPath}': it cannot be deprecated.
-                        {StoppingDeprecationMessage( monitor, impact )}
-                        """ );
-                }
-                else
-                {
-                    // Tag exists, is not a fake one and is not the alive version: it may already be deprecated.
-                    var tagInfo = tagCommit.DeprecatedInfo;
-                    if( tagInfo != null )
-                    {
-                        // If the existing deprecation is planned but later than the
-                        // current one: the earlier obviously wins.
-                        if( tagInfo.Expiration > expiration
-                            && UpdateExistingDeprecationTag( monitor,
-                                                             tagCommit,
-                                                             tagInfo,
-                                                             reason: null,
-                                                             tagInfo.DaysDelay,
-                                                             expiration ) == null )
-                        {
-                            return false;
-                        }
-                        // Even if this one is already deprecated, continue the propagation.
-                    }
-                    else
-                    {
-                        var sb = new StringBuilder( "Deprecated by " );
-                        for( int i = path.Count - 1; i >= 0; --i )
-                        {
-                            var c = path[i];
-                            sb.Append( c.Repo.DisplayPath ).Append( '/' ).Append( c.Version );
-                            if( i > 0 ) sb.Append( " <- " );
-                        }
-                        if( CreateDeprecationTag( monitor, tagCommit, reason: sb.ToString(), daysDelay ) == null )
-                        {
-                            return false;
-                        }
-                    }
-                    deprecated.Add( impact );
-                    path.Add( impact );
-                    if( !EnsureImpliedDeprecatedTag( monitor, impact, visited, deprecated, path, daysDelay, expiration ) )
-                    {
-                        return false;
-                    }
-                    path.RemoveAt( path.Count - 1 );
-                }
+                deprecated.Add( (ci0, originPackages) );
+                path.Add( ToPathText( ci0, originPackages ) );
+                if( !EnsureImpliedDeprecatedTag( monitor, ci0, originPackages, visited, deprecated, path, daysDelay, expiration ) ) return false;
+                path.RemoveAt( path.Count - 1 );
             }
         }
+        // The CI builds of the deprecated version are deprecated with it ("v1.0.1" covers "v1.0.1--ci.*"),
+        // for the same packages.
+        foreach( var ci in GetCoveredCIReleases( monitor, origin ) )
+        {
+            var packages = originPackages.IsDefaultOrEmpty
+                            ? originPackages
+                            : originPackages.Where( p => ci.Content.Produced.Contains( p, StringComparer.OrdinalIgnoreCase ) ).ToImmutableArray();
+            if( packages.IsEmpty && !originPackages.IsDefaultOrEmpty ) continue;
+            if( !DeprecateImpact( monitor, ci, packages, visited, deprecated, path, daysDelay, expiration ) ) return false;
+        }
+        // The consumers of the deprecated packages are deprecated as a whole: their content doesn't say which of
+        // their own packages use the deprecated ones.
+        foreach( var impact in origin.GetDirectConsumers( monitor, originPackages ) )
+        {
+            if( !DeprecateImpact( monitor, impact, ImmutableArray<string>.Empty, visited, deprecated, path, daysDelay, expiration ) ) return false;
+        }
+        return true;
+    }
+
+    bool DeprecateImpact( IActivityMonitor monitor,
+                          RepoReleaseInfo impact,
+                          ImmutableArray<string> packages,
+                          HashSet<RepoReleaseInfo> visited,
+                          List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
+                          List<string> path,
+                          int daysDelay,
+                          DateOnly expiration )
+    {
+        if( !visited.Add( impact ) )
+        {
+            return true;
+        }
+        var versionInfo = Get( monitor, impact.Repo );
+        Throw.DebugAssert( "No version issue on any repo.", !versionInfo.HasIssue );
+        if( !versionInfo.TryGetTagCommit( impact.Version, out var tagCommit ) )
+        {
+            monitor.Warn( $"""
+                Version tag 'v{impact.Version}' in '{impact.Repo.DisplayPath}' not found.
+                {StoppingDeprecationMessage( monitor, impact )}
+                """ );
+            return true;
+        }
+        if( tagCommit.IsFakeVersion && tagCommit.CI0Version != null && impact.Version != tagCommit.CI0Version )
+        {
+            // The release of a "+fake" base is published under its "--ci.0" name.
+            Throw.DebugAssert( _releaseDatabase != null );
+            impact = _releaseDatabase.GetReleaseInfo( monitor, tagCommit, ci0version: true );
+            if( !visited.Add( impact ) ) return true;
+        }
+        if( tagCommit.IsFakeVersion && tagCommit.CI0Version == null )
+        {
+            monitor.Warn( $"""
+                Tag 'v{impact.Version}' in '{impact.Repo.DisplayPath}' is a +fake one.
+                {StoppingDeprecationMessage( monitor, impact )}
+                """ );
+            return true;
+        }
+        if( versionInfo.CurrentStable == tagCommit && GetUndeprecatablePackages( monitor, tagCommit, packages ).Count > 0 )
+        {
+            // Same rule as the root of the deprecation (see DeprecateVersion): the version this
+            // repository currently offers to its own consumers cannot be taken away from it (unless it only
+            // produced tombstones). The deprecation stops here rather than silently killing it - the
+            // repository must publish a replacement first, and the propagation can then be replayed.
+            monitor.Warn( $"""
+                Version 'v{impact.Version}' is the current version of '{impact.Repo.DisplayPath}': it cannot be deprecated.
+                {StoppingDeprecationMessage( monitor, impact )}
+                """ );
+            return true;
+        }
+        Throw.DebugAssert( "We used GetWithoutIssue and tagCommit is not a +fake.", tagCommit.BuildContentInfo != null );
+        // Tag exists, is not a fake one and is not the alive version: it may already be deprecated.
+        var tagInfo = tagCommit.DeprecatedInfo;
+        var existingEntry = tagInfo?.FindEntry( packages );
+        if( existingEntry != null )
+        {
+            // If the existing deprecation is planned but later than the
+            // current one: the earlier obviously wins.
+            if( existingEntry.Expiration > expiration
+                && !WriteDeprecatedTag( monitor,
+                                        tagCommit,
+                                        tagInfo!.SetEntry( new DeprecationEntry( expiration, existingEntry.DaysDelay, existingEntry.Reason, packages ) ) ) )
+            {
+                return false;
+            }
+            // Even if this one is already deprecated, continue the propagation.
+        }
+        else
+        {
+            var reason = "Deprecated by " + string.Join( " <- ", Enumerable.Reverse( path ) );
+            var entry = new DeprecationEntry( expiration, daysDelay < 0 ? 0 : daysDelay, reason, packages );
+            if( !WriteDeprecatedTag( monitor,
+                                     tagCommit,
+                                     tagInfo?.SetEntry( entry ) ?? new DeprecatedTagInfo( tagCommit.BuildContentInfo, [entry] ) ) )
+            {
+                return false;
+            }
+        }
+        deprecated.Add( (impact, packages) );
+        path.Add( ToPathText( impact, packages ) );
+        if( !EnsureImpliedDeprecatedTag( monitor, impact, packages, visited, deprecated, path, daysDelay, expiration ) )
+        {
+            return false;
+        }
+        path.RemoveAt( path.Count - 1 );
         return true;
 
         static string StoppingDeprecationMessage( IActivityMonitor monitor, RepoReleaseInfo i )
         {
             return $"Stopping deprecation propagation on '{i}' and its direct consumers ('{i.GetDirectConsumers( monitor ).Select( i => i.ToString() ).Concatenate( "', '" )}').";
         }
+    }
+
+    /// <summary>
+    /// Gets the CI releases of the <paramref name="origin"/>'s repository that the origin's version covers: the CI
+    /// builds that preceded it ("v1.0.1" covers "v1.0.1--ci.*", "v2.0.0-alpha.1" covers "v2.0.0-alpha.1.ci.*").
+    /// A CI release covers nothing.
+    /// </summary>
+    IEnumerable<RepoReleaseInfo> GetCoveredCIReleases( IActivityMonitor monitor, RepoReleaseInfo origin )
+    {
+        var v = origin.Version.SetBuildMetaData( null );
+        if( v.IsCI || !v.IsCSVersion || _releaseDatabase == null )
+        {
+            return [];
+        }
+        var versionInfo = Get( monitor, origin.Repo );
+        return versionInfo.AllTagCommits
+                          .Where( tc => tc.Version.IsCI
+                                        && tc.Version.IsCSVersion
+                                        && !tc.IsFakeVersion
+                                        && !tc.IsBuildingOrLocal
+                                        && tc.BuildContentInfo != null
+                                        && tc.Version.SetBuildMetaData( null ).SetCINumber( -1, impactStablePatchNumber: false ) == v )
+                          .Select( tc => _releaseDatabase.GetReleaseInfo( monitor, tc ) )
+                          .ToList();
     }
 
 }

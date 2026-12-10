@@ -11,6 +11,7 @@ public static class XNames
     public static readonly XName NuGet = XNamespace.None + "NuGet";
     public static readonly XName Feed = XNamespace.None + "Feed";
     public static readonly XName PushQualityFilter = XNamespace.None + "PushQualityFilter";
+    public static readonly XName Retention = XNamespace.None + "Retention";
     public static readonly XName Credentials = XNamespace.None + "Credentials";
     public static readonly XName PublicReadCredentials = XNamespace.None + "PublicReadCredentials";
     public static readonly XName UserNameKey = XNamespace.None + "UserNameKey";

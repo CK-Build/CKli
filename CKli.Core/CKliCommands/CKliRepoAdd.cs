@@ -95,7 +95,14 @@ public sealed class CKliRepoAdd : Command
             }
             // AddRepository handles the WorldDefinition file save and commit.
             bool success = await world.AddRepositoryAsync( monitor, context, gitKey, defaultBranchName ).ConfigureAwait( false );
-            if( hostingProvider == null ) return success;
+            if( hostingProvider == null )
+            {
+                if( success )
+                {
+                    await WarnIfArchivedAsync( monitor, gitKey, scopeAlive ).ConfigureAwait( false );
+                }
+                return success;
+            }
             // On error, compensate by deleting the new repository (when create was true, the hostingProvider is not null).
             if( !success )
             {
@@ -108,6 +115,23 @@ public sealed class CKliRepoAdd : Command
         {
             // On error, don't save a dirty World's DefinitionFile.
             stack.Dispose();
+        }
+    }
+
+    // An archived remote can be cloned but not pushed to: the repository is added, with a warning.
+    static async Task WarnIfArchivedAsync( IActivityMonitor monitor, GitRepositoryKey gitKey, CancellationToken cancellation )
+    {
+        var provider = gitKey.AccessKey.HostingProvider;
+        if( provider == null ) return;
+        var repoPath = provider.GetRepositoryPathFromUrl( monitor, gitKey );
+        if( repoPath.IsEmptyPath ) return;
+        var info = await provider.GetRepositoryInfoAsync( monitor, repoPath, mustExist: false, cancellation ).ConfigureAwait( false );
+        if( info != null && info.IsArchived )
+        {
+            monitor.Warn( $"""
+                The remote repository '{gitKey.OriginUrl}' is archived: it is read-only and pushing to it fails.
+                Unarchive it with 'ckli remote unarchive {gitKey.RepositoryName}'.
+                """ );
         }
     }
 

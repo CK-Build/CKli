@@ -25,7 +25,7 @@ namespace CKli.HotZone.Plugin;
     """,
     Summary = "Starts, shares, inspects and cancels a Fix Workflow.",
     HelpUrl = "https://github.com/CK-Build/CKli/blob/stable/StandardPlugins/Fix-Workflow.md" )]
-public sealed partial class HotZonePlugin : PrimaryPluginBase
+public sealed partial class HotZonePlugin : PrimaryPluginBase, ITombstoneDetector
 {
     readonly PerfectEventSender<FixWorkflowStartEventArgs> _onFixStart;
     readonly BranchModelPlugin _branchModel;
@@ -54,6 +54,8 @@ public sealed partial class HotZonePlugin : PrimaryPluginBase
         _shallowSolution = shallowSolution;
         _artifactHandler = artifactHandler;
         _branchModel.ContentIssue += OnContentIssue;
+        World.Events.RepoRemoving.Sync += OnRepoRemoving;
+        _versionTag.TombstoneDetector = this;
     }
 
     /// <summary>

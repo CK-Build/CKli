@@ -152,6 +152,29 @@ If anything fails after the remote repository has been created, CKli deletes it 
 
 This command is rejected in interactive mode.
 
+### `remote status --max-dop <n>`
+Displays the remote repositories of the Stack and of the current World as their hosting providers see them: whether
+they exist (`ok`, `missing`, or `unreachable` when the provider cannot be read), are archived, public or private,
+their default branch (`-` when the provider has no such notion) and their web url. The providers are queried in
+parallel (`--max-dop` limits it).
+
+A missing remote, an archived one (it is read-only: pushing to it fails) and an unreachable one are warnings. This
+is read-only: the command fails only when the World cannot be opened. The default branch is displayed, not
+checked: CKli.Core doesn't know the branch model.
+
+### `remote archive <url>` and `remote unarchive <name or url>`
+Archive (make read-only) or unarchive a remote repository through its hosting provider. Both are idempotent: a
+repository already in the requested state is a success.
+
+`remote archive` refuses a repository of the current World, designated by its name or its url (pushing to it would
+fail): `repo remove <name> --archive` removes it from the World and archives it. It also refuses the Stack
+repository. A repository that is no longer in the World is designated by its url.
+
+`remote unarchive` accepts a repository of the current World (to repair a mistaken archive) or any url.
+
+When the hosting provider cannot archive a repository (the file system one cannot), both only emit a warning.
+A missing remote repository is an error.
+
 ### `remote stack migrate <newUrl>`
 Moves the Stack repository to a new remote: creates the new remote repository if it doesn't exist yet,
 changes the `origin` url, pushes the Stack content and, on success, archives the previous repository.
@@ -318,6 +341,9 @@ This clones the repository in the current directory, updates the World's definit
 the Stack repository and creates a commit. To publish this addition, a `push` (typically
 with `--stack-only`) must be executed.
 
+An archived remote can be cloned but not pushed to: the repository is added with a warning that tells to
+`remote unarchive` it.
+
 ### `repo create <url> --allow-lts`
 Same as `repo add` but the remote repository doesn't exist yet: it is created first (the url must belong
 to a Git hosting provider that CKli can handle, and a write PAT is required), then cloned in the current
@@ -335,7 +361,7 @@ The new repository is created private or public according to the Stack: see
 As for `repo add`, `--allow-lts` is required when the current World is a LTS one, and a `push` (typically
 with `--stack-only`) publishes the addition.
 
-### `repo remove <name or url> --allow-lts`
+### `repo remove <name or url> --no-push --archive --allow-alive-versions --allow-lts`
 Removes an existing Repo from the current world.
 
 If the current World is a LTS one (`CK@Net8`), `--allow-lts` must be specified because
@@ -344,6 +370,38 @@ it is weird to remove a Repo from a Long Term Support World.
 This deletes the local repository, updates the World's definition file in
 the Stack repository and creates a commit. To publish this removal, a `push` (typically
 with `--stack-only`) must be executed.
+
+**Nothing is lost by default:**
+- A dirty working folder is refused (an unreadable status counts as dirty): its uncommitted changes would be lost.
+  This holds with `--no-push`.
+- The repository is pushed first, the way `push` does it for this repository: a pull, then its branches that track a
+  remote branch, and the ones that the plugins name (the `WorldEvents.Pushing` event, the Branch Model ones). A failed
+  pull or push removes nothing. `--no-push` skips this: the unpushed commits are knowingly dropped.
+- The folder is first moved out of the World, into the git ignored `$Local/RemovedRepositories/` folder of the World:
+  when it can't be moved (a process holds one of its files, typically a `dotnet` build server), nothing is changed.
+  The definition file is then updated and committed, and the moved folder is deleted (a failure there is only a
+  warning: the folder is deleted by the next removal of a repository of the same name).
+
+**The plugins check first that the repository can leave the World** (the `WorldEvents.RepoRemoving` event, raised
+with the loaded Repo before anything is changed). With the Standard Plugins, a repository whose published versions are
+still alive is refused: they may need a fix, that can't be done once the repository has left the World. A version is
+alive until every package it produced is dead (deprecated and expired). The alive versions are listed with what to do:
+deprecate them (`package deprecate`, `version deprecate`) and wait for the expirations, and when the current version
+produced real packages, retire the projects and publish the tombstones first (see the HotZone plugin's
+[`project retire`](../../StandardPlugins/CKli.HotZone.Plugin/README.md#how-project-retire)).
+`--allow-alive-versions` removes the repository anyway: the alive versions are only a warning.
+A repository that is not cloned is cloned back to be checked; with `--allow-alive-versions`, it is removed without
+being cloned nor checked.
+
+A loaded Repo prevents the layout from changing: once checked, the repository is removed by a new World opened
+without the plugins.
+
+With `--archive`, the remote repository is archived once the repository is removed from the World (see
+`remote archive`): an archived remote is read-only, so once pushed the clone must have no unpushed work left — no
+stash, and no local branch with commits that no remote-tracking branch contains (a branch that tracks no remote
+branch, or everything with `--no-push`). Otherwise the command fails before anything is removed. When the hosting provider cannot archive (the
+file system one cannot), this only emits a warning. When the archive itself fails, the removal stays done and the
+error gives the `remote archive <url>` to run.
 
 ### `layout fix --delete-aliens`
 Compares the local layout of folders and repositories with the World's definition file
@@ -362,6 +420,9 @@ and `layout xif` never adds them to the definition file.
 ### `layout xif`
 Opposite of `fix`: consider the current folders and repositories to be the "right" definition of the World.
 The World's definition file is updated and a commit is done in the Stack repository.
+
+A missing repository is **not** removed from the World: a warning says to clone it back (`layout fix`) and to
+remove it with `repo remove`, which checks that it can leave the World (this needs its clone).
 
 To publish this update, a `push` (typically with `--stack-only`) must be executed.
 
@@ -766,12 +827,14 @@ takes a `;` separated list of paths and refuses an entry that escapes the reposi
 Both sides of this are deliberately **manual**, and it is up to each plugin to implement them:
 - the supported attributes are the ones a plugin describes in the message it publishes on the `PluginInfo`
   event — this is what `plugin info` displays;
-- writing them is the plugin's `OnPluginSetAsync` override.
+- writing them is the plugin's `OnPluginSetAsync` override (`PluginConfiguration.SetBooleanAttribute`,
+  `SetPositiveIntegerAttribute` or `SetAttribute`).
 
 The 4 Standard Plugins that currently support attributes are
 [`BranchModel`](../../StandardPlugins/CKli.BranchModel.Plugin/README.md#configuration-xml) (`AutoFixDevBranch`),
 [`VersionTag`](../../StandardPlugins/CKli.VersionTag.Plugin/README.md#configuration) (`AutoFixRemovableTag`,
-`RemoveUselessFakeTag`),
+`RemoveUselessFakeTag`, and the deprecation policy: `DeprecationPolicyEnabled`, `DeprecationDays`, `KeepSupersededCI`,
+`KeepLastCICount`, `KeepLastCIDays`, `KeepSupersededPrerelease`, `KeepClosedBranchVersions`),
 [`Publish`](../../StandardPlugins/CKli.Publish.Plugin/README.md#configuration) (`KeepLocalReleaseAfterPublish`) and
 [`Build`](../../StandardPlugins/CKli.Build.Plugin/README.md#configuration) (`DeleteBeforeBuild`, `ReleaseOnWindows`).
 

@@ -4,6 +4,7 @@ using CKli.BranchModel.Plugin;
 using CKli.Core;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Threading;
 
 namespace CKli.VersionTag.Plugin;
@@ -63,7 +64,8 @@ public sealed partial class VersionTagPlugin
                 BuildContentInfo? content = key.TagCommit.BuildContentInfo;
                 Throw.DebugAssert( "TagCommit is not a +fake.", content != null );
                 var directProducers = new List<RepoReleaseInfo>();
-                var allProducers = new HashSet<RepoReleaseInfo>();
+                // The producers of the producers: a producer that appears here is not a direct one.
+                var transitiveProducers = new HashSet<RepoReleaseInfo>();
                 Dictionary<PackageInstance, RepoKey> producedIndex = EnsureProducedIndex();
                 foreach( var consumed in content.Consumed )
                 {
@@ -71,18 +73,17 @@ public sealed partial class VersionTagPlugin
                     if( producedIndex.TryGetValue( consumed, out RepoKey producerKey ) )
                     {
                         var p = GetReleasedInfo( monitor, producerKey );
-                        directProducers.Add( p );
-                        allProducers.UnionWith( p.AllProducers );
+                        if( !directProducers.Contains( p ) )
+                        {
+                            directProducers.Add( p );
+                            transitiveProducers.UnionWith( p.AllProducers );
+                        }
                     }
                 }
-                for( int i = 0; i < directProducers.Count; i++ )
-                {
-                    var producer = directProducers[i];
-                    if( allProducers.Contains( producer ) )
-                    {
-                        directProducers.RemoveAt( i-- );
-                    }
-                }
+                // The closure: the consumed producers and their own producers.
+                var allProducers = new HashSet<RepoReleaseInfo>( transitiveProducers );
+                allProducers.UnionWith( directProducers );
+                directProducers.RemoveAll( transitiveProducers.Contains );
                 r = new RepoReleaseInfo( this, key, content, directProducers, allProducers );
                 _releaseInfo.Add( key, r );
             }
@@ -182,14 +183,14 @@ public sealed partial class VersionTagPlugin
             return info._allConsumers;
         }
 
-        internal IReadOnlyList<RepoReleaseInfo> GetDirectConsumers( IActivityMonitor monitor, RepoReleaseInfo info )
+        internal IReadOnlyList<RepoReleaseInfo> GetDirectConsumers( IActivityMonitor monitor, RepoReleaseInfo info, IEnumerable<string>? packages = null )
         {
             lock( _dbLock )
             {
                 // Collecting in a HashSet: duplicated RepoKey is removed,
                 // this handles the Package -> Solution projection.
                 var consumers = new HashSet<RepoKey>();
-                foreach( var id in info.Content.Produced )
+                foreach( var id in packages ?? info.Content.Produced )
                 {
                     CollectConsumers( new PackageInstance( id, info.Version ), consumers );
                 }
@@ -205,8 +206,8 @@ public sealed partial class VersionTagPlugin
                 //      <- CK.Monitoring
                 //      <- CK.Core
                 // Here, the single direct consumer of CK-Core is CK.ActivityMonitor.
-                // To evict CK-XXX as a direct consumer, we must first discover CK-Monitoring (that is not itself
-                // a direct consumer of CK-Core).
+                // A consumer that has another consumer among its producers is reached through it: CK-XXX has
+                // CK-ActivityMonitor (and CK-Monitoring) in its AllProducers, it is evicted.
                 // Instead of implementing here the mirror of the RepoReleaseInfo (using the EnsureAllConsumers sets), we use
                 // the AllProducers sets (the "past") to filter the direct consumers (the "future").
                 //
@@ -222,7 +223,7 @@ public sealed partial class VersionTagPlugin
                     {
                         if( i == j ) continue;
                         var other = consumerInfos[j];
-                        if( other == candidate || other.AllProducers.Contains( candidate ) )
+                        if( candidate.AllProducers.Contains( other ) )
                         {
                             consumerInfos.RemoveAt( i-- );
                             break;
@@ -230,6 +231,22 @@ public sealed partial class VersionTagPlugin
                     }
                 }
                 return consumerInfos;
+            }
+        }
+
+        /// <summary>
+        /// Gets every release that consumed the package instance (directly).
+        /// </summary>
+        /// <param name="monitor">The monitor to use.</param>
+        /// <param name="package">The package instance.</param>
+        /// <returns>The consumers.</returns>
+        public IReadOnlyList<RepoReleaseInfo> GetConsumers( IActivityMonitor monitor, PackageInstance package )
+        {
+            lock( _dbLock )
+            {
+                var consumers = new HashSet<RepoKey>();
+                CollectConsumers( package, consumers );
+                return consumers.Select( c => GetReleasedInfo( monitor, c ) ).ToList();
             }
         }
 

@@ -87,6 +87,7 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                                    .Box( marginLeft: 1 ) );
         }
         e.AddMessage( PrimaryPluginContext, message );
+        AddDeprecationPolicyInfo( e );
     }
 
     /// <inheritdoc />
@@ -103,6 +104,10 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
         else if( attributeName.Equals( XNames.RemoveUselessFakeTag.LocalName, StringComparison.OrdinalIgnoreCase ) )
         {
             result = PrimaryPluginContext.Configuration.SetBooleanAttribute( monitor, XNames.RemoveUselessFakeTag, attributeValue );
+        }
+        else
+        {
+            result = OnDeprecationPolicySet( monitor, attributeName, attributeValue );
         }
         return Task.FromResult( result );
     }
@@ -489,6 +494,9 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
         // Collects the tags that are "ci.0" or "--ci.0". They are not directly TagCommits but associated
         // to their primary, non-CI TagCommit.
         List<(SVersion V, Tag T)>? ci0VersionTags = null;
+        // The "--ci.0+deprecated" tags: the deprecation of a release whose only published name is its "--ci.0" (its
+        // base is a "+fake"). They are attached to their base TagCommit.
+        List<(SVersion V, Tag T, DeprecatedTagInfo D)>? ci0DeprecatedTags = null;
         // The potentially valid TagCommit that will be processed by subsequent passes to be added to
         // the v2c dictionary.
         // This validTags list is temporary (first pass) to build the v2c index.
@@ -505,7 +513,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                          ref invalidTags,
                          ref badDeprecatedTags,
                          ref lightweightOrUnreadableRegularTags,
-                         ref ci0VersionTags );
+                         ref ci0VersionTags,
+                         ref ci0DeprecatedTags );
 
         // The "+fake" that the root branch doesn't contain are branch fakes: they are excluded from the
         // topHot/lastStable election below, they are the base of the TagCommitTree that contain them.
@@ -652,7 +661,9 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 // The commit is tagged with 2 identical versions. What differs is the +deprecated, and/or "local/" prefix.
                 // "local/" applies to regular (deprecations are published) but we can ignore this here: if a "local/" duplicates
                 // a non "local/" (with the same build metadata), we consider that the non local wins.
-                if( exists.IsDeprecatedVersion == newOne.IsDeprecatedVersion && exists.IsBuildingOrLocal != newOne.IsBuildingOrLocal )
+                bool existsIsDeprecatedTag = exists.Version.HasDeprecatedMetadata;
+                bool newOneIsDeprecatedTag = newOne.Version.HasDeprecatedMetadata;
+                if( existsIsDeprecatedTag == newOneIsDeprecatedTag && exists.IsBuildingOrLocal != newOne.IsBuildingOrLocal )
                 {
                     if( newOne.IsBuildingOrLocal )
                     {
@@ -674,6 +685,21 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 // Because we previously excluded bad +deprecated tags (with unreadable content), we can keep the
                 // code simple here.
                 //
+                // A partially deprecated release stays a regular one for the packages that are not deprecated:
+                // the regular tag is collected and carries the deprecation.
+                if( existsIsDeprecatedTag != newOneIsDeprecatedTag
+                    && !exists.IsBuildingOrLocal && !newOne.IsBuildingOrLocal
+                    && !(existsIsDeprecatedTag ? exists : newOne).IsDeprecatedVersion )
+                {
+                    var (regular, deprecated) = existsIsDeprecatedTag ? (newOne, exists) : (exists, newOne);
+                    regular.AttachPartialDeprecation( deprecated );
+                    if( regular == newOne )
+                    {
+                        v2c[newOne.Version] = newOne;
+                        ReplaceTagCommit( ref topHot, ref lastStable, exists, newOne );
+                    }
+                    continue;
+                }
                 if( exists.IsDeprecatedVersion && newOne.IsRegularVersion )
                 {
                     // The collected tag is the deprecated one.
@@ -891,6 +917,23 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 }
             }
         }
+        if( ci0DeprecatedTags != null )
+        {
+            foreach( var (v, t, d) in ci0DeprecatedTags )
+            {
+                // Same base as the "--ci.0" tag (that may have been removed: the release is dead). A "+deprecated"
+                // tag memorizes a published version: it is never removable, an orphan one is only ignored.
+                var ci0 = v.SetBuildMetaData( null );
+                if( !(v2c.TryGetValue( ci0, out var tBase ) && tBase.Sha == t.Target.Sha)
+                    && !(v2c.TryGetValue( ci0.SetCINumber( -1, impactStablePatchNumber: false ), out tBase ) && tBase.Sha == t.Target.Sha)
+                    && !(ci0.Patch > 0 && v2c.TryGetValue( ci0.SetCINumber( -1, impactStablePatchNumber: true ), out tBase ) && tBase.Sha == t.Target.Sha) )
+                {
+                    monitor.Warn( $"Ignoring '{t.FriendlyName}' in '{repo.DisplayPath}': no version tag on its commit is its base." );
+                    continue;
+                }
+                tBase.AttachCI0Deprecation( t, ci0, d );
+            }
+        }
 
 
         if( !isExecutingIssue )
@@ -977,7 +1020,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                                      ref Dictionary<SVersion, (SVersion V, Tag T)>? invalidTags,
                                      ref List<(SVersion V, Tag T)>? badDeprecatedTags,
                                      ref List<(SVersion V, Tag T)>? lightweightOrUnreadableRegularTags,
-                                     ref List<(SVersion V, Tag T)>? ci0VersionTags )
+                                     ref List<(SVersion V, Tag T)>? ci0VersionTags,
+                                     ref List<(SVersion V, Tag T, DeprecatedTagInfo D)>? ci0DeprecatedTags )
         {
             bool hasBadTagNames = false;
             List<string>? nonConformantTags = null;
@@ -1077,8 +1121,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 // cannot be parsed (reason, expiration, build content), we catch them here (these are
                 // issues currently exposed as "RemovableTag" issues) to avoid too complex error handling.
                 //
-                // We consider that a CI build version cannot be +fake or +deprecated and
-                // we collect these as errors to simplify the system.
+                // A CI build version cannot be +fake (the parser rejects it) but it can be +deprecated: it is a
+                // published version like any other one.
                 //
                 DeprecatedTagInfo? deprecatedInfo = null;
                 if( v.HasDeprecatedMetadata && !DeprecatedTagInfo.TryParse( t.Annotation?.Message, out deprecatedInfo ) )
@@ -1088,9 +1132,14 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 }
                 else
                 {
-                    Throw.DebugAssert( "A CI version has no +fake and +deprecated (+invalid is possible but has been handled above).",
-                                       !v.IsCI || !v.HasFakeMetadata && deprecatedInfo == null );
-                    if( v.CINumber == 0 )
+                    Throw.DebugAssert( "A CI version has no +fake (+invalid is possible but has been handled above).",
+                                       !v.IsCI || !v.HasFakeMetadata );
+                    if( v.CINumber == 0 && deprecatedInfo != null )
+                    {
+                        ci0DeprecatedTags ??= [];
+                        ci0DeprecatedTags.Add( (v, t, deprecatedInfo) );
+                    }
+                    else if( v.CINumber == 0 )
                     {
                         // This list will be processed after all other processes to either:
                         // - Set the HasCI0Version flag on the corresponding TagCommit if it exists and the commit is the same.

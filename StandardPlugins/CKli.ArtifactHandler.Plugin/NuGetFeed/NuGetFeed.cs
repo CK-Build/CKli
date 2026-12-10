@@ -34,6 +34,7 @@ public sealed class NuGetFeed
     readonly NuGetFeedCredentials? _credentials;
     readonly NuGetFeedCredentials? _publicReadCredentials;
     readonly CSVersionKindFilter? _pushQualityFilter;
+    readonly bool _isImmutable;
 
     /// <summary>
     /// Initializes a new NuGet feed.
@@ -43,12 +44,15 @@ public sealed class NuGetFeed
     /// <param name="credentials">See <see cref="Credentials"/>.</param>
     /// <param name="pushQualityFilter">See <see cref="PushQualityFilter"/>.</param>
     /// <param name="publicReadCredentials">See <see cref="PublicReadCredentials"/>.</param>
+    /// <param name="isImmutable">See <see cref="IsImmutable"/>.</param>
     public NuGetFeed( string name,
                       NormalizedPath url,
                       NuGetFeedCredentials? credentials,
                       CSVersionKindFilter? pushQualityFilter,
-                      NuGetFeedCredentials? publicReadCredentials )
+                      NuGetFeedCredentials? publicReadCredentials,
+                      bool isImmutable = false )
     {
+        _isImmutable = isImmutable;
         Throw.CheckNotNullOrWhiteSpaceArgument( name );
         Throw.CheckArgument( !url.IsEmptyPath );
         Throw.CheckArgument( "The public read credentials must not be an API key (it must not be a secret): a UserName must be specified.",
@@ -83,13 +87,21 @@ public sealed class NuGetFeed
         }
         var p = NuGetFeedCredentials.Create( e.Element( XNames.Credentials ) );
         var r = NuGetFeedCredentials.Create( e.Element( XNames.PublicReadCredentials ) );
-        return new NuGetFeed( name, url, p, q, r );
+        var retention = (string?)e.Attribute( XNames.Retention );
+        bool isImmutable = retention switch
+        {
+            null or "" or "Deletable" => false,
+            "Immutable" => true,
+            _ => throw new System.ArgumentException( $"Invalid Retention '{retention}': it must be 'Deletable' (the default) or 'Immutable'.", nameof( Retention ) )
+        };
+        return new NuGetFeed( name, url, p, q, r, isImmutable );
     }
 
     internal XElement ToXml() => new XElement( XNames.Feed,
                                                new XAttribute( XNames.Name, _name ),
                                                new XAttribute( XNames.Url, _url ),
                                                _pushQualityFilter.HasValue ? new XAttribute( XNames.PushQualityFilter, _pushQualityFilter ) : null,
+                                               _isImmutable ? new XAttribute( XNames.Retention, Retention ) : null,
                                                _credentials?.ToXml( XNames.Credentials ),
                                                _publicReadCredentials?.ToXml( XNames.PublicReadCredentials ) );
 
@@ -97,6 +109,17 @@ public sealed class NuGetFeed
     /// The feed name.
     /// </summary>
     public string Name => _name;
+
+    /// <summary>
+    /// Gets whether the packages of this feed are never deleted ("Retention" attribute: "Immutable"): "ckli version cleanup"
+    /// keeps them (an archive feed, a feed that forbids deletion). Defaults to false ("Deletable").
+    /// </summary>
+    public bool IsImmutable => _isImmutable;
+
+    /// <summary>
+    /// Gets the "Retention" attribute value: "Immutable" or "Deletable".
+    /// </summary>
+    public string Retention => _isImmutable ? "Immutable" : "Deletable";
 
     /// <summary>
     /// The url to the NuGet feed (as it appears in the <c>nuget.config</c> file).

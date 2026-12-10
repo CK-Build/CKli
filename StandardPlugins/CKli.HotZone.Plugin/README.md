@@ -280,7 +280,8 @@ next Major above the versions the repository produced (`VersionTagPlugin.BumpVer
 version that the branch contains already is a new Major (a previous retirement): the first build produces exactly this
 version. Out of the root branch, it is a branch fake, like the starting version of `project move`: the new Major
 reaches the root branch with the tombstones, when the branch is integrated.
-The plan warns when every package of a repository is retired.
+The plan warns when every package of a repository is retired, and names what follows the publication of the tombstones
+(see "`repo remove` refuses alive versions" below).
 
 **A tombstone is published once.** Once its stable version is published (a version tag of the repository, neither
 `local/` nor `building/`, whose produced packages contain it), the project is removed from the root branch: a content
@@ -294,6 +295,29 @@ version is published.
 **`--dry-run`** runs the checks and displays the plan (the tombstones, their message and the starting versions). Nothing is committed: list the
 retired projects as deprecated in the repository's `README.md` (one line: it is free-form, the command doesn't edit
 it), build from the World root and commit.
+
+## How: `repo remove` refuses alive versions
+
+A repository whose every package is retired is not removed blindly: its published versions may still need a fix, which
+can't be done once it has left the World. The plugin handles `WorldEvents.RepoRemoving` (raised by `ckli repo remove`
+with the loaded Repo, see [the command](../../CKli.Core/CKliCommands/README.md#repo-remove-name-or-url---no-push---archive---allow-alive-versions---allow-lts)):
+
+1. It fetches the repository's version tags first: a version published (or deprecated) from another clone must be seen.
+2. `HotZonePlugin.GetAliveVersions` reads the `VersionTagInfo` (never the raw tags): the **alive versions** are the
+   published ones (neither `local/` nor `building/`, not `+fake`) that produced at least one package that is not
+   **dead**: deprecated and expired. A deprecation that has not expired is not enough, and the tombstones must die like
+   the others. The CI versions are alive like the others: they are published packages. The Inf/Sup version bounds of
+   the repository apply: a version outside of them belongs to another World (a LTS one).
+3. When the version tags have issues while the repository has published versions, the alive versions can't be reliably
+   determined: the removal is refused.
+
+The alive versions are listed with their packages (marked as tombstones, and with the day they die when they are
+deprecated) and what to do. Only the tombstones of the current version (`VersionTagInfo.CurrentStable`) can be
+deprecated: this plugin is the `VersionTagPlugin.TombstoneDetector` (a release produced a tombstone when, in its tagged
+commit, the project of the package is one: the same test as "a tombstone is published once" above). The removal is
+refused unless `--allow-alive-versions` is specified, which turns the refusals into warnings. So the end of a
+repository is: `project retire` (every project), build and publish the tombstones, deprecate every version (the
+current one included, it only produced tombstones), wait for the expirations (or `--immediate`), `repo remove`.
 
 ## Plugin wiring
 

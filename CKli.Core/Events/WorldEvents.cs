@@ -11,6 +11,7 @@ public sealed class WorldEvents
 {
     internal readonly PerfectEventSender<RepoAddingEventArgs> _repoAddingEventSender;
     internal readonly PerfectEventSender<RepoAddedEventArgs> _repoAddedEventSender;
+    internal readonly PerfectEventSender<RepoRemovingEventArgs> _repoRemovingEventSender;
     internal readonly PerfectEventSender<CreateLTSEventArgs> _createLTSEventSender;
     internal readonly PerfectEventSender<StackMergedEventArgs> _stackMergedEventSender;
     internal readonly PerfectEventSender<PushingEventArgs> _pushingEventSender;
@@ -19,6 +20,7 @@ public sealed class WorldEvents
     {
         _repoAddingEventSender = new PerfectEventSender<RepoAddingEventArgs>();
         _repoAddedEventSender = new PerfectEventSender<RepoAddedEventArgs>();
+        _repoRemovingEventSender = new PerfectEventSender<RepoRemovingEventArgs>();
         _createLTSEventSender = new PerfectEventSender<CreateLTSEventArgs>();
         _stackMergedEventSender = new PerfectEventSender<StackMergedEventArgs>();
         _pushingEventSender = new PerfectEventSender<PushingEventArgs>();
@@ -31,6 +33,7 @@ public sealed class WorldEvents
         Issue = null;
         _repoAddingEventSender.RemoveAll();
         _repoAddedEventSender.RemoveAll();
+        _repoRemovingEventSender.RemoveAll();
         _createLTSEventSender.RemoveAll();
         _stackMergedEventSender.RemoveAll();
         _pushingEventSender.RemoveAll();
@@ -84,6 +87,12 @@ public sealed class WorldEvents
     /// Raised by "ckli repo add" and "ckli repo create" commands.
     /// </summary>
     public PerfectEvent<RepoAddedEventArgs> RepoAdded => _repoAddedEventSender.PerfectEvent;
+
+    /// <summary>
+    /// Raised by "ckli repo remove" before anything is changed, with the loaded <see cref="RepoRemovingEventArgs.Repo"/>:
+    /// a plugin can refuse the removal (<see cref="RepoRemovingEventArgs.SetFailed"/>).
+    /// </summary>
+    public PerfectEvent<RepoRemovingEventArgs> RepoRemoving => _repoRemovingEventSender.PerfectEvent;
 
     /// <summary>
     /// Raised by "ckli world lts create" command.

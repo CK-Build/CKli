@@ -37,8 +37,11 @@ public static class CKliCommands
         Add( cmds, new CKliStatus() );
 
         NS( cmds, "remote", "Operations on the remote repositories rather than on their local clones." );
+        Add( cmds, new CKliRemoteArchive( archive: true ) );
         NS( cmds, "remote stack", "Operations on the Stack repository itself." );
         Add( cmds, new CKliRemoteStackMigrate() );
+        Add( cmds, new CKliRemoteStatus() );
+        Add( cmds, new CKliRemoteArchive( archive: false ) );
 
         NS( cmds, "repo",
             "Adds, creates and removes the Repositories of the current World.",
@@ -53,8 +56,6 @@ public static class CKliCommands
         //cmds.Add( "maintenance hosting", null );
         //Add( cmds, new CKliMaintenanceHostingCreate() );
         //Add( cmds, new CKliMaintenanceHostingDelete() );
-        //Add( cmds, new CKliMaintenanceHostingArchive() );
-        //Add( cmds, new CKliMaintenanceHostingInfo() );
 
         NS( cmds, "plugin",
             """

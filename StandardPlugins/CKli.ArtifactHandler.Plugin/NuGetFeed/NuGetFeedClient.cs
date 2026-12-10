@@ -234,8 +234,9 @@ public sealed partial class NuGetFeedClient : IDisposable
             if( _localPath != null )
             {
                 // Delete the V3 expanded folder structure directly: {root}/{id}/{version}/
+                // Deleting a missing package is a no-op (like on a remote feed).
                 var versionFolder = Path.Combine( _localPath, packageId.ToLowerInvariant(), version.ToString().ToLowerInvariant() );
-                Directory.Delete( versionFolder, recursive: true );
+                if( Directory.Exists( versionFolder ) ) Directory.Delete( versionFolder, recursive: true );
             }
             else
             {

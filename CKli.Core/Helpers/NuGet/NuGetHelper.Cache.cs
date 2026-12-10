@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Xml.Linq;
 
 namespace CKli.Core;
 
@@ -139,6 +140,64 @@ public static partial class NuGetHelper
             Throw.CheckArgument( version.IsValid );
             string p = GetPackagePath( monitor, packageId, version );
             return Directory.Exists( p );
+        }
+
+        /// <summary>
+        /// The metadata of a package instance read from its ".nuspec" in the cache.
+        /// </summary>
+        /// <param name="PackageId">The package identifier (as the nuspec writes it).</param>
+        /// <param name="Version">The package version.</param>
+        /// <param name="RepositoryUrl">The "repository" url if any.</param>
+        /// <param name="RepositoryCommit">The "repository" commit if any.</param>
+        /// <param name="ProjectUrl">The "projectUrl" if any.</param>
+        /// <param name="Authors">The "authors" if any.</param>
+        /// <param name="Description">The "description" if any.</param>
+        public sealed record NuspecMetadata( string PackageId,
+                                             SVersion Version,
+                                             string? RepositoryUrl,
+                                             string? RepositoryCommit,
+                                             string? ProjectUrl,
+                                             string? Authors,
+                                             string? Description );
+
+        /// <summary>
+        /// Reads the metadata of a package instance from its ".nuspec" in this cache.
+        /// </summary>
+        /// <param name="monitor">The monitor to use.</param>
+        /// <param name="packageId">The package identifier.</param>
+        /// <param name="version">The package version.</param>
+        /// <returns>The metadata or null if the package instance is not in the cache or its nuspec can't be read (a warning is logged).</returns>
+        public static NuspecMetadata? ReadNuspecMetadata( IActivityMonitor monitor, string packageId, SVersion version )
+        {
+            Throw.CheckNotNullOrWhiteSpaceArgument( packageId );
+            Throw.CheckArgument( version.IsValid );
+            var id = packageId.ToLowerInvariant();
+            var path = Path.Combine( GetPackagePath( monitor, packageId, version ), id + ".nuspec" );
+            if( !File.Exists( path ) ) return null;
+            try
+            {
+                // The nuspec namespace depends on its schema version: the local names are enough.
+                var metadata = XDocument.Load( path ).Root?.Elements().FirstOrDefault( e => e.Name.LocalName == "metadata" );
+                if( metadata == null )
+                {
+                    monitor.Warn( $"No <metadata> in '{path}'." );
+                    return null;
+                }
+                string? Value( string name ) => metadata.Elements().FirstOrDefault( e => e.Name.LocalName == name )?.Value.Trim() is { Length: > 0 } v ? v : null;
+                var repository = metadata.Elements().FirstOrDefault( e => e.Name.LocalName == "repository" );
+                return new NuspecMetadata( Value( "id" ) ?? packageId,
+                                           version,
+                                           (string?)repository?.Attribute( "url" ),
+                                           (string?)repository?.Attribute( "commit" ),
+                                           Value( "projectUrl" ),
+                                           Value( "authors" ),
+                                           Value( "description" ) );
+            }
+            catch( Exception ex )
+            {
+                monitor.Warn( $"Unable to read '{path}'.", ex );
+                return null;
+            }
         }
 
         static string GetPackagePath( IActivityMonitor monitor, string packageId, SVersion version ) => Path.Combine( GetGlobalCachePath( monitor ), packageId.ToLowerInvariant(), version.ToString() );

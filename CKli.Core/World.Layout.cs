@@ -175,7 +175,34 @@ sealed partial class World
     }
 
     /// <summary>
-    /// Removes a repository.
+    /// Finds a repository of this <see cref="Layout"/> by its name (the last part of its path) or its url
+    /// (case insensitive). This doesn't load any <see cref="Repo"/>.
+    /// </summary>
+    /// <param name="nameOrUrl">The repository name or url.</param>
+    /// <param name="layout">The found layout.</param>
+    /// <returns>True if found, false otherwise.</returns>
+    public bool TryFindLayout( string nameOrUrl, out RepoLayout layout )
+    {
+        foreach( var l in _layout )
+        {
+            if( l.Path.LastPart.Equals( nameOrUrl, StringComparison.OrdinalIgnoreCase )
+                || nameOrUrl.Equals( l.Url.ToString(), StringComparison.OrdinalIgnoreCase ) )
+            {
+                layout = l;
+                return true;
+            }
+        }
+        layout = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Removes a repository: its working folder is deleted and it is removed from the definition file.
+    /// <para>
+    /// The working folder is first moved out of the World (in the git ignored <see cref="LocalWorldName.LocalDataFolder"/>):
+    /// when it can't be moved (typically because a process holds one of its files), nothing is changed. Once the definition
+    /// file is updated, the moved folder is deleted: a failure there is only a warning (it is deleted by the next removal).
+    /// </para>
     /// <para>
     /// This can be called only if <see cref="CanChangeLayout"/> is true otherwise an <see cref="InvalidOperationException"/> is thrown.
     /// </para>
@@ -186,36 +213,67 @@ sealed partial class World
     public bool RemoveRepository( IActivityMonitor monitor, string nameOrUrl )
     {
         Throw.CheckState( CanChangeLayout );
-        foreach( var (url, _, path) in _layout )
+        if( TryFindLayout( nameOrUrl, out var found ) )
         {
-            if( path.LastPart.Equals( nameOrUrl, StringComparison.OrdinalIgnoreCase )
-                || nameOrUrl.Equals( url.ToString(), StringComparison.OrdinalIgnoreCase ) )
+            var (url, _, path) = found;
+            if( !_name.Stack.Commit( monitor, $"Before removing repository '{nameOrUrl}' from world '{_name.FullName}'." ) )
             {
-                if( !_name.Stack.Commit( monitor, $"Before removing repository '{nameOrUrl}' from world '{_name.FullName}'." ) )
-                {
-                    return false;
-                }
-                using( monitor.OpenInfo( $"Removing '{path.LastPart}' ({url}) from world '{_name.FullName}'." ) )
-                {
-                    if( !_definitionFile.RemoveRepository( monitor, url, removeEmptyFolder: true )
-                        || !FileHelper.DeleteFolder( monitor, path ) )
-                    {
-                        return false;
-                    }
-                }
-                if( _name.Stack.Commit( monitor, $"Removed repository '{path.LastPart}' ({url})." ) )
-                {
-                    _cachedRepositories.Clear();
-                    _ckliRepoIndex.Clear();
-                    FillCachedRepositories();
-                    return true;
-                }
                 return false;
             }
+            var removedFolder = _name.LocalDataFolder.AppendPart( RemovedRepositoriesFolderName );
+            var removedPath = removedFolder.AppendPart( path.LastPart );
+            using( monitor.OpenInfo( $"Removing '{path.LastPart}' ({url}) from world '{_name.FullName}'." ) )
+            {
+                // A previous removal may have left its folder there.
+                if( !FileHelper.DeleteFolder( monitor, removedPath ) )
+                {
+                    monitor.Error( $"Unable to delete '{removedPath}' (a previous removal of '{path.LastPart}'): nothing has been changed." );
+                    return false;
+                }
+                bool moved = false;
+                if( Directory.Exists( path ) )
+                {
+                    if( !FileHelper.MoveFolder( monitor, path, removedPath ) )
+                    {
+                        monitor.Error( $"""
+                            Unable to move the folder of '{path.LastPart}' out of the World: nothing has been changed.
+                            A process may hold one of its files (a 'dotnet' build server: 'dotnet build-server shutdown').
+                            """ );
+                        return false;
+                    }
+                    moved = true;
+                }
+                if( !_definitionFile.RemoveRepository( monitor, url, removeEmptyFolder: true ) )
+                {
+                    if( moved && !FileHelper.MoveFolder( monitor, removedPath, path ) )
+                    {
+                        monitor.Error( $"The folder of '{path.LastPart}' is now '{removedPath}': move it back." );
+                    }
+                    return false;
+                }
+            }
+            if( !_name.Stack.Commit( monitor, $"Removed repository '{path.LastPart}' ({url})." ) )
+            {
+                return false;
+            }
+            _cachedRepositories.Clear();
+            _ckliRepoIndex.Clear();
+            FillCachedRepositories();
+            if( !FileHelper.DeleteFolder( monitor, removedPath ) )
+            {
+                monitor.Warn( $"Repository '{path.LastPart}' has been removed but its folder '{removedPath}' couldn't be deleted: delete it." );
+            }
+            return true;
         }
         monitor.Warn( $"Repository '{nameOrUrl}' is not defined in world '{_name.FullName}'." );
         return true;
     }
+
+    /// <summary>
+    /// The sub folder of the <see cref="LocalWorldName.LocalDataFolder"/> where <see cref="RemoveRepository"/> moves
+    /// the folder of a repository before deleting it.
+    /// </summary>
+    const string RemovedRepositoriesFolderName = "RemovedRepositories";
 
     /// <summary>
     /// Tries to fix the physical layout of the world. This doesn't change this world's <see cref="Layout"/>.
@@ -377,6 +435,9 @@ sealed partial class World
     /// <summary>
     /// Updates the layout of the current world from existing folders and repositories.
     /// <para>
+    /// A missing repository is not removed from the World (a warning is emitted): "ckli repo remove" must be used.
+    /// </para>
+    /// <para>
     /// This can be called only if <see cref="CanChangeLayout"/> is true otherwise an <see cref="InvalidOperationException"/> is thrown.
     /// </para>
     /// </summary>
@@ -387,6 +448,17 @@ sealed partial class World
         Throw.CheckState( CanChangeLayout );
         var actions = CreateFixOrXifLayoutRoadMap( monitor, fix: false );
         if( actions == null ) return false;
+        // A missing repository is not removed from the World: "ckli repo remove" checks that it can leave the World
+        // (its published versions are checked by the plugins), this needs its clone.
+        foreach( var s in actions.OfType<Suppress>() )
+        {
+            var name = s.Path.LastPart;
+            monitor.Warn( $"""
+                Repository '{name}' ({s.Uri}) is missing: 'layout xif' doesn't remove a repository from the World.
+                Run 'ckli layout fix' to clone it back, then 'ckli repo remove {name}' to remove it.
+                """ );
+        }
+        actions.RemoveAll( a => a is Suppress );
         if( actions.Count == 0 ) return true;
         var message = $"""
             updating '{_name.XmlDescriptionFilePath.LastPart}' in '{_stackRepository.GitDisplayPath}' with:
@@ -411,12 +483,6 @@ sealed partial class World
                         // The clone path contains the Solution name.
                         var folders = c.Path.Parts.Skip( _name.WorldRoot.Parts.Count ).SkipLast( 1 );
                         _definitionFile.AddRepository( monitor, folders, c.Uri, null );
-                        break;
-                    case Suppress s:
-                        if( !_definitionFile.RemoveRepository( monitor, s.Uri, removeEmptyFolder: false ) )
-                        {
-                            return false;
-                        }
                         break;
                 }
             }

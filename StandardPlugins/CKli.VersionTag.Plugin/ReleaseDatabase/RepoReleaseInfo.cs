@@ -3,6 +3,7 @@ using CKli.ArtifactHandler.Plugin;
 using CKli.Core;
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics;
 
 namespace CKli.VersionTag.Plugin;
@@ -56,12 +57,14 @@ public sealed class RepoReleaseInfo : IEquatable<RepoReleaseInfo>
     public BuildContentInfo Content => _buildContentInfo;
 
     /// <summary>
-    /// Gets the direct producers of this release.
+    /// Gets the direct producers of this release: the releases that produced a package it consumed and that are not
+    /// themselves producers of another of these releases.
     /// </summary>
     public IReadOnlyList<RepoReleaseInfo> DirectProducers => _directProducers;
 
     /// <summary>
-    /// Gets the closure of all producers of this release.
+    /// Gets the closure of all producers of this release: the releases that produced a package it consumed and,
+    /// recursively, their own producers.
     /// </summary>
     public IReadOnlySet<RepoReleaseInfo> AllProducers => _allProducers;
 
@@ -91,6 +94,19 @@ public sealed class RepoReleaseInfo : IEquatable<RepoReleaseInfo>
     public IReadOnlyList<RepoReleaseInfo> GetDirectConsumers( IActivityMonitor monitor )
     {
         return _directConsumers ??= _releaseDatabase.GetDirectConsumers( monitor, this );
+    }
+
+    /// <summary>
+    /// Gets the direct consumers of some of the packages this release produced. This is not cached.
+    /// </summary>
+    /// <param name="monitor">The required monitor.</param>
+    /// <param name="packages">The packages produced by this release. Empty for all of them.</param>
+    /// <returns>The direct consumers of these packages.</returns>
+    public IReadOnlyList<RepoReleaseInfo> GetDirectConsumers( IActivityMonitor monitor, ImmutableArray<string> packages )
+    {
+        return packages.IsDefaultOrEmpty
+                ? GetDirectConsumers( monitor )
+                : _releaseDatabase.GetDirectConsumers( monitor, this, packages );
     }
 
     /// <summary>
