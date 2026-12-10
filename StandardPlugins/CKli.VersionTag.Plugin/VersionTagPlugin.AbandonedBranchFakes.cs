@@ -12,7 +12,7 @@ namespace CKli.VersionTag.Plugin;
 public sealed partial class VersionTagPlugin
 {
     // A branch fake is abandoned when its branch is gone: the branch it records is not in the branch model anymore
-    // ("branch close --discard") and no git branch has its name or the name of its "dev/" branch, locally or on the
+    // ("branch discard") and no git branch has its name or the name of its "dev/" branch, locally or on the
     // remote. A branch fake that doesn't record its branch (a lightweight one, created by hand) is never considered
     // abandoned: another clone may have its branch.
     // An abandoned branch fake is removed only when no published version is based on it (a version produced on a

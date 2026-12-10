@@ -22,7 +22,7 @@ public sealed partial class HotZonePlugin
     /// <param name="all">Consider all the Repos of the current World.</param>
     /// <returns>True on success, false otherwise.</returns>
     [Description( """
-        Switch the working folder to the specified branch of the branch model, optionally opening it in the Repo.
+        [Folders] Switch the working folder to the specified branch of the branch model, optionally opening it in the Repo.
         Without --create, the branch (its "dev/" branch when it exists) or its closest existing branch is checked out.
         With --create, the branch is opened like "ckli branch open" opens an already opened branch: created if needed,
         synchronized with its parent and its "dev/" branch is checked out. The package versions that conflict are
@@ -53,7 +53,7 @@ public sealed partial class HotZonePlugin
     /// <param name="dryRun">True to only display what the open would do.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-        Opens a Conformant SVersion branch if it doesn't already exist, and synchronizes it with its parent.
+        [Folders] Opens a Conformant SVersion branch if it doesn't already exist, and synchronizes it with its parent.
         - For prerelease branches ('alpha', 'bravo', 'charlie', ...'zulu'), the parent branch is based on the lexicographic order.
         - For exploratory branches ('explo/name'), the parent is the currently checked out branch (unless --parent option specifies it).
         A new branch starts at the commit that its link propagates: only an already opened branch can have something to merge.
@@ -94,7 +94,7 @@ public sealed partial class HotZonePlugin
     /// <param name="dryRun">True to only display what the synchronization would do.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-        Synchronize the specified branch with its closest parent branch.
+        [Folders] Synchronize the specified branch with its closest parent branch.
         The package versions that conflict are resolved the way a build of the branch updates them. When other conflicts
         remain, the merge is left in progress in the working folder (the "dev/" branch is checked out): resolve them and
         commit the merge.
@@ -125,11 +125,10 @@ public sealed partial class HotZonePlugin
     /// <param name="monitor">The monitor.</param>
     /// <param name="context">The minimal context.</param>
     /// <param name="branchName">The branch name to close.</param>
-    /// <param name="discard">True to keep the branch where it is and not integrate it in its closest parent.</param>
     /// <param name="dryRun">True to only display what the close would do.</param>
     /// <returns>True on success, false on error.</returns>
     [Description( """
-        Closes a Conformant SVersion branch in the current repositories by integrating it in the "dev/" branch of its
+        [Folders] Closes a Conformant SVersion branch in the current repositories by integrating it in the "dev/" branch of its
         closest parent: the parent's base branch receives it when its "dev/" branch is integrated.
         The upstreams whose versions of this branch are consumed are also closed. The branch is removed from the
         branch model when no repository of the World has it anymore.
@@ -138,19 +137,18 @@ public sealed partial class HotZonePlugin
         again.
         With --dry-run, nothing is merged nor deleted: what the close would do is displayed and the command fails when it
         would fail (a merge would be left in progress, for instance).
+        To remove a branch from the branch model without integrating it, use "ckli branch discard".
         """ )]
     [CommandPath( "branch close" )]
     public bool BranchClose( IActivityMonitor monitor,
                              CKliEnv context,
                              [Description( "Branch name to close." )]
                              string branchName,
-                             [Description( "Only remove the branch from the branch model (must be run at the root of the World): the Git branches are left as-is." )]
-                             bool discard = false,
                              [Description( "Displays what the close would do without merging nor deleting anything." )]
                              [OptionName( "--dry-run,-d" )]
                              bool dryRun = false )
     {
-        return _branchModel.CloseBranch( monitor, context, branchName, discard, CreateVersionResolverProvider(), dryRun );
+        return _branchModel.CloseBranch( monitor, context, branchName, CreateVersionResolverProvider(), dryRun );
     }
 
     /// <summary>
@@ -162,7 +160,7 @@ public sealed partial class HotZonePlugin
     /// <param name="link">Optional link type (Regular, CI or Full) that the synchronization predictions consider instead of the configured ones.</param>
     /// <returns>True on success, false if the link is invalid or a solution cannot be read.</returns>
     [Description( """
-        Displays the opened branches of the World and how each one is linked to its parent.
+        [World] Displays the opened branches of the World and how each one is linked to its parent.
         For each branch, the repositories where it has changes are summarized by their tips (the ones that have no
         upstream repository where the branch has changes), the number of repositories where the branch is opened
         without changes and the weight of the branch: the number of repositories and projects that a build of the

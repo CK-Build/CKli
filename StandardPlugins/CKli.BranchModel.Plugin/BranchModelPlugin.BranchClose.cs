@@ -19,7 +19,6 @@ public sealed partial class BranchModelPlugin
     /// <param name="monitor">The monitor.</param>
     /// <param name="context">The minimal context.</param>
     /// <param name="branchName">The branch name to close.</param>
-    /// <param name="discard">True to keep the branch where it is and not integrate it in its closest parent.</param>
     /// <param name="versionResolver">
     /// Optional provider of the resolver of the package versions that conflict. It receives the branch that receives the
     /// merge: the closest existing parent.
@@ -33,7 +32,6 @@ public sealed partial class BranchModelPlugin
     public bool CloseBranch( IActivityMonitor monitor,
                              CKliEnv context,
                              string branchName,
-                             bool discard,
                              Func<IActivityMonitor, BranchName, IPackageVersionResolver?>? versionResolver,
                              bool dryRun = false )
     {
@@ -46,24 +44,6 @@ public sealed partial class BranchModelPlugin
         {
             monitor.Error( "The root branch cannot be closed." );
             return false;
-        }
-        if( discard )
-        {
-            // The branch model is World global and nothing is integrated.
-            if( context.CurrentDirectory != World.Name.WorldRoot )
-            {
-                monitor.Error( $"""
-                                Discarding a branch only removes it from the branch model of the whole World. This must be run at the root of the World:
-                                {World.Name.WorldRoot}
-                                """ );
-                return false;
-            }
-            if( dryRun )
-            {
-                context.Screen.Display( context.Screen.ScreenType.Text( $"Dry run: '{b.Name}' would be removed from the branch model. Nothing has been changed." ) );
-                return true;
-            }
-            return RemoveClosedBranch( monitor, b );
         }
         var scope = World.GetAllDefinedRepo( monitor, context.CurrentDirectory, allowEmpty: false );
         var all = World.GetAllDefinedRepo( monitor );
@@ -105,6 +85,46 @@ public sealed partial class BranchModelPlugin
 
     // The branch leaves the branch model, and the profiles of the World References that it recorded ("ckli deps update")
     // leave the World definition file: both are saved and committed when the Stack is closed.
+    /// <summary>
+    /// Removes a branch from the branch model of the World without integrating it anywhere. The Git branches of the
+    /// repositories are left as-is.
+    /// </summary>
+    /// <param name="monitor">The monitor.</param>
+    /// <param name="context">The minimal context.</param>
+    /// <param name="branchName">The branch name to discard.</param>
+    /// <param name="dryRun">True to only display what the discard would do.</param>
+    /// <returns>True on success, false on error.</returns>
+    [Description( """
+        [World] Removes a branch from the branch model of the World without integrating it anywhere: the Git branches of
+        the repositories are left as-is.
+        """ )]
+    [CommandPath( "branch discard" )]
+    public bool DiscardBranch( IActivityMonitor monitor,
+                               CKliEnv context,
+                               [Description( "Branch name to discard." )]
+                               string branchName,
+                               [Description( "Displays what the discard would do without changing anything." )]
+                               [OptionName( "--dry-run,-d" )]
+                               bool dryRun = false )
+    {
+        var b = _namespace.FindRequired( monitor, branchName );
+        if( b == null )
+        {
+            return false;
+        }
+        if( b.IsRoot )
+        {
+            monitor.Error( "The root branch cannot be discarded." );
+            return false;
+        }
+        if( dryRun )
+        {
+            context.Screen.Display( context.Screen.ScreenType.Text( $"Dry run: '{b.Name}' would be removed from the branch model. Nothing has been changed." ) );
+            return true;
+        }
+        return RemoveClosedBranch( monitor, b );
+    }
+
     bool RemoveClosedBranch( IActivityMonitor monitor, BranchName b )
     {
         World.DefinitionFile.RemoveReferenceProfiles( monitor, b.VersionBranchName );
