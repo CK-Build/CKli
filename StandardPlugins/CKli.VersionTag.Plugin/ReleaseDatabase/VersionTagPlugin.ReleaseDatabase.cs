@@ -182,14 +182,14 @@ public sealed partial class VersionTagPlugin
             return info._allConsumers;
         }
 
-        internal IReadOnlyList<RepoReleaseInfo> GetDirectConsumers( IActivityMonitor monitor, RepoReleaseInfo info )
+        internal IReadOnlyList<RepoReleaseInfo> GetDirectConsumers( IActivityMonitor monitor, RepoReleaseInfo info, IEnumerable<string>? packages = null )
         {
             lock( _dbLock )
             {
                 // Collecting in a HashSet: duplicated RepoKey is removed,
                 // this handles the Package -> Solution projection.
                 var consumers = new HashSet<RepoKey>();
-                foreach( var id in info.Content.Produced )
+                foreach( var id in packages ?? info.Content.Produced )
                 {
                     CollectConsumers( new PackageInstance( id, info.Version ), consumers );
                 }

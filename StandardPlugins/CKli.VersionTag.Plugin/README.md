@@ -177,14 +177,15 @@ Per-repo, under that repo's plugin configuration element:
 | `[CommandPath]` | Purpose |
 |---|---|
 | `version bump` | Sets a `+fake` version tag on the repo's root (or `dev/`) branch to retroactively start a new Major.Minor.Patch line above every currently known version, cleaning up now-superseded local builds and higher `+fake` tags first (a pushed one is deleted from the remote: a `+invalid` can't cancel a `+fake`). |
-| `version deprecate` | Marks a published version as `+deprecated` (with an expiration date computed from `--immediate`/`--days`), and recursively propagates the deprecation to every repo/version in the Stack that (transitively) consumes it. Never the *alive* version of a repository (see below). |
+| `version deprecate` | Marks a published version as `+deprecated` (with an expiration date computed from `--immediate`/`--days`), or only some of its packages (`--package`), and recursively propagates the deprecation to every repo/version in the Stack that (transitively) consumes it. Never the *alive* version of a repository (see below). |
+| `package deprecate` | Deprecates a package in every published version that produced it (one `version deprecate --package` per version, one propagation, one event). The *alive* version is skipped, and so are the versions in which the package is already deprecated, unless `--allow-update`. |
 
 Both commands take `IActivityMonitor` and `CKliEnv` first, matching the plugin command convention. Selected
 parameters:
 
 - `version bump <version>` — `version` must be a stable `Major.Minor.Patch` (no prerelease/build metadata), greater
   than every existing non-fake, non-local version and within `[InfVersion, SupVersion[`.
-- `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--allow-update]` — `--days`/`--immediate`
+- `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--package|-p <ids>] [--allow-update]` — `--days`/`--immediate`
   are mutually exclusive when creating; `--allow-update` is required to edit an existing, non-expired `+deprecated`
   tag. The version must not be the repository's **alive** version (`VersionTagInfo.AliveStable`: the top stable that
   was actually published — `HotZone.LastStable`, or the published stable below it when that one is, or carries, a
@@ -192,6 +193,11 @@ parameters:
   previous version is then no longer alive. This guards the *creation* of a deprecation only — a deprecation is
   irreversible, only its expiration can change, so `--allow-update` still works on an alive version that already
   carries a `+deprecated` tag (a state only a manual tag edit can produce).
+  `--package` (repeatable or comma separated) names packages the version produced: only they are deprecated, the
+  release stays a regular one for the others. Naming every produced package is deprecating the whole release.
+- `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update]` — runs from anywhere
+  in the World: every published version (CI ones included) of the repository that produced the package gets an entry
+  for that package only (the whole release when the package is the only one it produced).
 
 Note: the day-to-day raw tag transport commands (`tag list`, `tag fetch`, `tag pull`, `tag push`, `tag delete`) live
 in **CKli.Core**, not in this plugin — VersionTag.Plugin only reasons about tags once they're present locally.
@@ -297,7 +303,7 @@ of an url whenever `StackRepository.LocalProxyRepositoriesPath` applies (which i
 public PerfectEvent<VersionDeprecatedEventArgs> VersionDeprecated => _versionDeprecated.PerfectEvent;
 ```
 
-Raised at the very end of `version deprecate`, once every `+deprecated` tag it implies has been created or updated
+Raised at the very end of `version deprecate` and `package deprecate`, once every `+deprecated` tag it implies has been created or updated
 **and pushed**: the deprecation is public when a handler sees it.
 
 Each listener picks its own handler kind — `Sync`, `Async` or `ParallelAsync` — and that choice is the listener's
@@ -308,11 +314,12 @@ synchronous at the cost of forcing every listener to be synchronous too.
 
 | Member of `VersionDeprecatedEventArgs` | Meaning |
 |---|---|
-| `Origin` | The `RepoReleaseInfo` the command named: the root of the deprecation, and the first of `Releases`. |
-| `DeprecatedInfo` | The root's `DeprecatedTagInfo`: its `Reason` and the `Expiration` at which the packages must leave the feeds. |
+| `Origin` | The first release the command deprecated: a root of the deprecation, and the first of `Releases`. |
+| `Deprecation` | The origin's `DeprecationEntry`: its `Reason` and the `Expiration` at which the packages must leave the feeds. |
 | `HasExpired` | Whether that expiration has passed — the version tags are gone and the packages must leave the feeds. It governs the whole propagation: a reached consumer is tagged with the origin's expiration and an already deprecated one keeps only the earlier of the two, so an expired origin means every release here has expired. `--immediate` expires it at once. |
-| `Releases` | Every release that is now deprecated — the origin plus the consumers the propagation reached and could tag. |
-| `DeprecatedPackages` | Those releases flattened to `PackageInstance`s: each produced package identifier at the version its release published. |
+| `Releases` | Every release that is now deprecated, or some packages of which are — the roots plus the consumers the propagation reached and could tag. |
+| `DeprecatedReleases` | The `Releases` with the packages deprecated in each one (empty: the whole release). |
+| `DeprecatedPackages` | Those flattened to `PackageInstance`s: each deprecated package identifier at the version its release published. |
 
 `Releases` is deliberately **not** the propagation's `visited` set. `EnsureImpliedDeprecatedTag` adds a release to
 `visited` even when it stops there — no version tag left, or a `+fake` one — and only warns; such a release carries no
@@ -334,7 +341,7 @@ A version tag's `SVersion.ParsedPrefix` and build metadata drive how it's interp
 | `local/v...` | A version built but not yet pushed — purely local ("rolling" build; replaced by the next local build on the same branch). |
 | `building/v...` | Same idea as `local/`, used while a build is in progress (both are `IsBuildingOrLocal`). |
 | `+fake` | Manually placed to bridge a gap the normal rules would reject (e.g. starting `v2.0.0` without a `v1.x.y` history), always stable, always considered published. Created by `version bump`. A `+fake` that the root branch doesn't contain is a **branch fake** (see below). |
-| `+deprecated` | A published version that must no longer be reproduced/consumed; carries an expiration date and the original `BuildContentInfo`. Created/updated by `version deprecate`. |
+| `+deprecated` | A published version some packages of which (or all) must no longer be consumed. Its annotation is one or more entries (`Reason:`, `Expiration:` and, when it doesn't cover the whole release, `Packages:`) followed by the original `BuildContentInfo`. A package dies at the earliest expiration of the entries that cover it; the release is *deprecated* when every package it produced is, and *dead* when every one is dead: only then is its regular version tag removed. A partially deprecated release stays a regular one. Created/updated by `version deprecate` and `package deprecate`. A CI version can be `+deprecated`. |
 | `+invalid` | A "poison pill" that cancels a specific bad version everywhere it appears in the Stack; purely a coordination artifact, safe to remove once the bad tag is gone everywhere. |
 | `ci.0` / `--ci.0` (`CINumber == 0`) | A CI-numbered mirror of a non-CI tag on the *same* commit (same-commit dual versioning for "rank 0" repos with no upstream dependencies). |
 
@@ -345,11 +352,12 @@ A version tag's `SVersion.ParsedPrefix` and build metadata drive how it's interp
 | `VersionTagPlugin` | The plugin itself: commands, `ITagCommitProvider` implementation, per-repo `VersionTagInfo` factory (`Create`), release/deprecation orchestration. |
 | `VersionTagInfo : RepoInfo` | Per-repo state: `InfVersion`/`SupVersion`, the version→`TagCommit` index, `HotZone`, issue lists, and operations (`TryGetCommitBuildInfo`, `DestroyLocalRelease(s)`, `AddReleaseBuildTag`, `RemoveTagCommit`). |
 | `VersionTagInfo.HotZoneInfo` | The `LastStable`/`TopHot` pair plus a `TagCommitTree` builder/cache (`GetTagCommitTree`) that walks commit ancestry from any tip down to `LastStable`. |
-| `TagCommit : ITagCommit` | One valid version tag bound to its commit; exposes `IsFakeVersion`/`IsDeprecatedVersion`/`IsRegularVersion`/`IsBuildingOrLocal`, an optional paired `CI0Version`/`CI0VersionTag`, an optional paired `FakeVersion`, and `CanBearVersion` (guards against 2 incompatible versions on one commit). |
+| `TagCommit : ITagCommit` | One valid version tag bound to its commit; exposes `IsFakeVersion`/`IsDeprecatedVersion` (the whole release)/`HasDeprecatedPackages` (some, with `DeprecatedInfo` and `DeprecatedTag`)/`IsDeadVersion`/`IsRegularVersion`/`IsBuildingOrLocal`, an optional paired `CI0Version`/`CI0VersionTag`, an optional paired `FakeVersion`, and `CanBearVersion` (guards against 2 incompatible versions on one commit). |
 | `TagCommitTree` | A breadth-first slice of commit history between a branch tip and `HotZoneInfo.LastStable`; computes `SVersionChange` (via prior tags + Conventional Commits parsing) and the actual next `SVersion` (`ComputeTargetVersion`). |
 | `CommitBuildInfo` | Result of a validated "can I build this (commit, version)" check; exposes `InformationalVersion`, `ReleaseConfiguration` (never for a CI version: CI builds are always in Debug, see the static `IsReleaseConfiguration`), and `ApplyReleaseBuildTag` to actually write the tag. |
 | `BuildContentInfo` *(from CKli.ArtifactHandler.Plugin)* | The parsed content of a version tag's annotation: `Consumed` (`PackageInstance` list) / `Produced` (package ids) / `AssetFileNames` / `Transitive` (NuGet's resolved transitive packages, absent from an annotation written before they were recorded — see `HasTransitive`). Backbone of the release graph. |
-| `DeprecatedTagInfo` | Parsed content of a `+deprecated` tag's annotation: `Reason`, `Expiration`, `DaysDelay`, `HasExpired`, plus the original `ContentInfo`. |
+| `DeprecatedTagInfo` | Parsed content of a `+deprecated` tag's annotation: its `Entries`, the original `ContentInfo`, the package states (`IsDeprecated`, `IsDead`, `GetExpiration`) and the release states (`IsWholeRelease`, `HasExpired`: dead). The original single-deprecation format reads as one whole release entry. |
+| `DeprecationEntry` | One deprecation of a `+deprecated` tag: `Reason`, `Expiration`, `DaysDelay`, `HasExpired` and the `Packages` it covers (empty: `IsWholeRelease`). |
 | `VersionTagPlugin.ReleaseDatabase` | World-wide, lazily-built graph of `RepoReleaseInfo` nodes, indexed by produced `PackageInstance`; supports `GetDirectConsumers`/`GetAllConsumers` traversal used by `version deprecate`. |
 | `RepoReleaseInfo` / `RepoKey` | A (repo, version) release node with its direct/all producers and consumers, and `HasAllLocalArtifacts`. |
 | `TagConflict` (internal enum) | Classifies why two tags collided: `DuplicateInvalidTag`, `InvalidTagOnWrongCommit`, `SameVersionOnDifferentCommit`, `CI0VersionOnOtherCommit`, `DuplicatedVersionTag`. |
@@ -455,8 +463,16 @@ first version of a repository (it has no base) or a version after a gap in the o
 producing `RepoKey`, then lazily builds `RepoReleaseInfo` nodes with direct/transitive producer and consumer sets by
 walking `Consumed` package lists. `version deprecate` uses this graph (`GetDirectConsumers`) to walk outward from the
 deprecated version and create/refresh a `+deprecated` tag (with the earliest expiration) on every downstream
-consumer, pushing tag creations (and removals, once expired) to each repo's remote via
+consumer, pushing tag creations (and removals, once dead) to each repo's remote via
 `PersistentDeferredPushRefSpecs`: when this final push fails, the next push of the repository publishes them.
+
+What the propagation reaches from a deprecated release:
+
+- **Its CI builds**, for the same packages: deprecating `v1.0.1` deprecates `v1.0.1--ci.*` (and `v2.0.0-alpha.1`
+  covers `v2.0.0-alpha.1.ci.*`): the CI versions whose version without its CI part is the deprecated one.
+- **The consumers of the deprecated packages only** (`RepoReleaseInfo.GetDirectConsumers( monitor, packages )`).
+  A consumer is deprecated as a whole: its `BuildContentInfo` doesn't say which of its own packages use the
+  deprecated ones. Its reason names the path: `Deprecated by X-Libs/1.0.1 (Lib.B)`.
 
 The propagation obeys the same alive-version rule as its root: a consumer whose **alive** version still consumes the
 deprecated one is left alone, with a warning, and the walk stops there and on that repository's own consumers — the

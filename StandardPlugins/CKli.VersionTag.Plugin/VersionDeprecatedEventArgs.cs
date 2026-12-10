@@ -7,7 +7,7 @@ using System.Linq;
 namespace CKli.VersionTag.Plugin;
 
 /// <summary>
-/// Event raised by <see cref="VersionTagPlugin.VersionDeprecated"/> once a "ckli version deprecate" has
+/// Event raised by <see cref="VersionTagPlugin.VersionDeprecated"/> once a "ckli version deprecate" (or "ckli package deprecate") has
 /// created or updated every "+deprecated" tag it implies and pushed them to the remotes: the deprecation
 /// is public when a listener sees this.
 /// <para>
@@ -19,28 +19,26 @@ namespace CKli.VersionTag.Plugin;
 /// </summary>
 public sealed class VersionDeprecatedEventArgs : WorldEventArgs
 {
-    readonly RepoReleaseInfo _origin;
     readonly DeprecationEntry _deprecation;
-    readonly ImmutableArray<RepoReleaseInfo> _releases;
+    readonly ImmutableArray<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> _deprecated;
 
     internal VersionDeprecatedEventArgs( IActivityMonitor monitor,
                                          CKliEnv context,
                                          World world,
-                                         RepoReleaseInfo origin,
                                          DeprecationEntry deprecation,
-                                         ImmutableArray<RepoReleaseInfo> releases )
+                                         ImmutableArray<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated )
         : base( monitor, context, world )
     {
-        _origin = origin;
+        Throw.DebugAssert( !deprecated.IsDefaultOrEmpty );
         _deprecation = deprecation;
-        _releases = releases;
+        _deprecated = deprecated;
     }
 
     /// <summary>
     /// Gets the release the command named: the root of the deprecation. It is the first
     /// of the <see cref="Releases"/>.
     /// </summary>
-    public RepoReleaseInfo Origin => _origin;
+    public RepoReleaseInfo Origin => _deprecated[0].Release;
 
     /// <summary>
     /// Gets the deprecation of the <see cref="Origin"/> that the command created or updated: its
@@ -69,13 +67,19 @@ public sealed class VersionDeprecatedEventArgs : WorldEventArgs
     /// "+fake" one - is not here: the propagation stopped there and it was only warned about.
     /// </para>
     /// </summary>
-    public ImmutableArray<RepoReleaseInfo> Releases => _releases;
+    public IEnumerable<RepoReleaseInfo> Releases => _deprecated.Select( d => d.Release );
 
     /// <summary>
-    /// Gets the deprecated package instances: every package the <see cref="Releases"/> produced, in the
-    /// version that release published.
+    /// Gets the <see cref="Releases"/> with the packages that have been deprecated in each of them: empty when
+    /// the whole release is deprecated.
     /// </summary>
-    public IEnumerable<PackageInstance> DeprecatedPackages => _releases.SelectMany(
-                                                                r => r.Content.Produced.Select(
-                                                                    p => new PackageInstance( p, r.Version ) ) );
+    public ImmutableArray<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> DeprecatedReleases => _deprecated;
+
+    /// <summary>
+    /// Gets the deprecated package instances: the packages deprecated in each of the <see cref="Releases"/> (every
+    /// package it produced when the whole release is deprecated), in the version that release published.
+    /// </summary>
+    public IEnumerable<PackageInstance> DeprecatedPackages => _deprecated.SelectMany(
+                                                                d => (d.Packages.IsDefaultOrEmpty ? d.Release.Content.Produced : d.Packages)
+                                                                        .Select( p => new PackageInstance( p, d.Release.Version ) ) );
 }
