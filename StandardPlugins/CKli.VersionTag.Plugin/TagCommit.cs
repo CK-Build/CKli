@@ -414,6 +414,25 @@ public sealed class TagCommit : IComparable<TagCommit>, IEquatable<TagCommit>, B
                 : null;
     }
 
+    /// <summary>
+    /// Attaches the "--ci.0+deprecated" tag of the release whose only published name is its "--ci.0" (its base is a
+    /// "+fake"). When the release is dead, its "--ci.0" tag has been removed: the "+deprecated" one restores the
+    /// <see cref="CI0Version"/> and the <see cref="BuildContentInfo"/>.
+    /// </summary>
+    internal void AttachCI0Deprecation( Tag tag, SVersion ci0Version, DeprecatedTagInfo info )
+    {
+        Throw.DebugAssert( ci0Version.CINumber == 0 && !ci0Version.HasDeprecatedMetadata );
+        if( _deprecatedInfo != null ) return;
+        _deprecatedInfo = info;
+        _deprecatedTag = tag;
+        if( _ci0Version == null )
+        {
+            _ci0Version = ci0Version;
+            _ci0Tag = tag;
+        }
+        _buildContentInfo ??= info.ContentInfo;
+    }
+
     internal void ClearCI0VersionTag()
     {
         Throw.DebugAssert( _ci0Tag != null && _ci0Version != null );

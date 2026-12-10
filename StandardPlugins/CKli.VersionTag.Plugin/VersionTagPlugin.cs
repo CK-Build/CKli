@@ -489,6 +489,9 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
         // Collects the tags that are "ci.0" or "--ci.0". They are not directly TagCommits but associated
         // to their primary, non-CI TagCommit.
         List<(SVersion V, Tag T)>? ci0VersionTags = null;
+        // The "--ci.0+deprecated" tags: the deprecation of a release whose only published name is its "--ci.0" (its
+        // base is a "+fake"). They are attached to their base TagCommit.
+        List<(SVersion V, Tag T, DeprecatedTagInfo D)>? ci0DeprecatedTags = null;
         // The potentially valid TagCommit that will be processed by subsequent passes to be added to
         // the v2c dictionary.
         // This validTags list is temporary (first pass) to build the v2c index.
@@ -505,7 +508,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                          ref invalidTags,
                          ref badDeprecatedTags,
                          ref lightweightOrUnreadableRegularTags,
-                         ref ci0VersionTags );
+                         ref ci0VersionTags,
+                         ref ci0DeprecatedTags );
 
         // The "+fake" that the root branch doesn't contain are branch fakes: they are excluded from the
         // topHot/lastStable election below, they are the base of the TagCommitTree that contain them.
@@ -908,6 +912,23 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 }
             }
         }
+        if( ci0DeprecatedTags != null )
+        {
+            foreach( var (v, t, d) in ci0DeprecatedTags )
+            {
+                // Same base as the "--ci.0" tag (that may have been removed: the release is dead). A "+deprecated"
+                // tag memorizes a published version: it is never removable, an orphan one is only ignored.
+                var ci0 = v.SetBuildMetaData( null );
+                if( !(v2c.TryGetValue( ci0, out var tBase ) && tBase.Sha == t.Target.Sha)
+                    && !(v2c.TryGetValue( ci0.SetCINumber( -1, impactStablePatchNumber: false ), out tBase ) && tBase.Sha == t.Target.Sha)
+                    && !(ci0.Patch > 0 && v2c.TryGetValue( ci0.SetCINumber( -1, impactStablePatchNumber: true ), out tBase ) && tBase.Sha == t.Target.Sha) )
+                {
+                    monitor.Warn( $"Ignoring '{t.FriendlyName}' in '{repo.DisplayPath}': no version tag on its commit is its base." );
+                    continue;
+                }
+                tBase.AttachCI0Deprecation( t, ci0, d );
+            }
+        }
 
 
         if( !isExecutingIssue )
@@ -994,7 +1015,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                                      ref Dictionary<SVersion, (SVersion V, Tag T)>? invalidTags,
                                      ref List<(SVersion V, Tag T)>? badDeprecatedTags,
                                      ref List<(SVersion V, Tag T)>? lightweightOrUnreadableRegularTags,
-                                     ref List<(SVersion V, Tag T)>? ci0VersionTags )
+                                     ref List<(SVersion V, Tag T)>? ci0VersionTags,
+                                     ref List<(SVersion V, Tag T, DeprecatedTagInfo D)>? ci0DeprecatedTags )
         {
             bool hasBadTagNames = false;
             List<string>? nonConformantTags = null;
@@ -1107,7 +1129,12 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 {
                     Throw.DebugAssert( "A CI version has no +fake (+invalid is possible but has been handled above).",
                                        !v.IsCI || !v.HasFakeMetadata );
-                    if( v.CINumber == 0 )
+                    if( v.CINumber == 0 && deprecatedInfo != null )
+                    {
+                        ci0DeprecatedTags ??= [];
+                        ci0DeprecatedTags.Add( (v, t, deprecatedInfo) );
+                    }
+                    else if( v.CINumber == 0 )
                     {
                         // This list will be processed after all other processes to either:
                         // - Set the HasCI0Version flag on the corresponding TagCommit if it exists and the commit is the same.

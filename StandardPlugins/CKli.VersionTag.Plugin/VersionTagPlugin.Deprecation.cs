@@ -97,10 +97,22 @@ public sealed partial class VersionTagPlugin
             monitor.Error( $"Version 'v{version}' has not been published yet." );
             return false;
         }
-        if( tagCommit.IsFakeVersion )
+        // A "--ci.0" is a second name of a release (same commit, same build). When its base is a published version,
+        // the base's deprecation covers it. When its base is a "+fake", it is the only published name of the release.
+        bool isCI0Name = tagCommit.CI0Version != null && v == tagCommit.CI0Version && v != tagCommit.Version;
+        if( isCI0Name && !tagCommit.IsFakeVersion )
         {
             monitor.Error( $"""
-                Version 'v{v}' is a '+fake' version.
+                Version 'v{v}' is the '--ci.0' name of 'v{tagCommit.Version}' (same commit, same build).
+                Deprecate 'v{tagCommit.Version}': it covers 'v{v}'.
+                """ );
+            return false;
+        }
+        if( tagCommit.IsFakeVersion && !isCI0Name )
+        {
+            var published = tagCommit.CI0Version != null ? $"{Environment.NewLine}Its published name is 'v{tagCommit.CI0Version}'." : "";
+            monitor.Error( $"""
+                Version 'v{v}' is a '+fake' version.{published}
                 You can use 'ckli tag delete' to remove the tag if needed.
                 """ );
             return false;
@@ -187,7 +199,7 @@ public sealed partial class VersionTagPlugin
         {
             foreach( var tc in info.AllTagCommits.OrderByDescending( tc => tc.Version ) )
             {
-                if( tc.IsFakeVersion || tc.IsBuildingOrLocal || tc.BuildContentInfo == null ) continue;
+                if( (tc.IsFakeVersion && tc.CI0Version == null) || tc.IsBuildingOrLocal || tc.BuildContentInfo == null ) continue;
                 var id = tc.BuildContentInfo.Produced.FirstOrDefault( id => id.Equals( packageId, StringComparison.OrdinalIgnoreCase ) );
                 if( id == null ) continue;
                 var packages = tc.BuildContentInfo.Produced.Length == 1 ? ImmutableArray<string>.Empty : [id];
@@ -264,7 +276,8 @@ public sealed partial class VersionTagPlugin
         bool success = true;
         foreach( var (tagCommit, packages) in roots )
         {
-            var releaseInfo = releaseDatabase.GetReleaseInfo( monitor, tagCommit, tagCommit.Version.CINumber == 0 );
+            // A release whose base is a "+fake" is its "--ci.0".
+            var releaseInfo = releaseDatabase.GetReleaseInfo( monitor, tagCommit, ci0version: tagCommit.IsFakeVersion );
             // A root may have been reached by the propagation from a previous root (a CI build of a deprecated version).
             if( !visited.Add( releaseInfo ) )
             {
@@ -398,7 +411,9 @@ public sealed partial class VersionTagPlugin
     {
         var repo = existing.Repo;
         bool isNew = existing.DeprecatedTag == null;
-        var name = existing.DeprecatedTag?.FriendlyName ?? $"v{existing.Version}+deprecated";
+        // A release whose base is a "+fake" is published under its "--ci.0" name only.
+        var name = existing.DeprecatedTag?.FriendlyName
+                   ?? (existing.IsFakeVersion ? $"v{existing.CI0Version}+deprecated" : $"v{existing.Version}+deprecated");
         repo.GitRepository.Repository.Tags.Add( name,
                                                 existing.Commit,
                                                 repo.GitRepository.Committer,
@@ -410,19 +425,30 @@ public sealed partial class VersionTagPlugin
         }
         if( info.HasExpired )
         {
-            var n = existing.Version.SetBuildMetaData( null ).ToString();
-            var vN = 'v' + n;
-            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{vN}' tag (from local and remote) in '{repo.DisplayPath}'." );
+            // The regular names of the release: its version (unless it is a "+fake") and its "--ci.0".
+            var names = new List<string>();
+            if( !existing.IsFakeVersion )
+            {
+                var n = existing.Version.SetBuildMetaData( null ).ToString();
+                names.Add( n );
+                names.Add( 'v' + n );
+            }
+            if( existing.CI0Version != null )
+            {
+                var n = existing.CI0Version.ToString();
+                names.Add( n );
+                names.Add( 'v' + n );
+            }
+            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{names.Where( n => n[0] == 'v' ).Concatenate( "', '" )}' tag (from local and remote) in '{repo.DisplayPath}'." );
             var localTags = repo.GitRepository.Repository.Tags;
-            if( localTags[n] != null )
+            foreach( var n in names )
             {
-                localTags.Remove( n );
+                if( localTags[n] != null )
+                {
+                    localTags.Remove( n );
+                }
             }
-            if( localTags[vN] != null )
-            {
-                localTags.Remove( vN );
-            }
-            return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, [$":refs/tags/{n}", $":refs/tags/{vN}"] );
+            return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, names.Select( n => $":refs/tags/{n}" ).ToArray() );
         }
         monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been {(isNew ? "created" : "updated")} in '{repo.DisplayPath}'." );
         return true;
@@ -437,6 +463,19 @@ public sealed partial class VersionTagPlugin
                                      int daysDelay,
                                      DateOnly expiration )
     {
+        // The "--ci.0" name of the release is the same build: its consumers are reached too.
+        var tc = origin.TagCommit;
+        if( tc.CI0Version != null && origin.Version != tc.CI0Version && _releaseDatabase != null )
+        {
+            var ci0 = _releaseDatabase.GetReleaseInfo( monitor, tc, ci0version: true );
+            if( visited.Add( ci0 ) )
+            {
+                deprecated.Add( (ci0, originPackages) );
+                path.Add( ToPathText( ci0, originPackages ) );
+                if( !EnsureImpliedDeprecatedTag( monitor, ci0, originPackages, visited, deprecated, path, daysDelay, expiration ) ) return false;
+                path.RemoveAt( path.Count - 1 );
+            }
+        }
         // The CI builds of the deprecated version are deprecated with it ("v1.0.1" covers "v1.0.1--ci.*"),
         // for the same packages.
         foreach( var ci in GetCoveredCIReleases( monitor, origin ) )
@@ -479,7 +518,14 @@ public sealed partial class VersionTagPlugin
                 """ );
             return true;
         }
-        if( tagCommit.IsFakeVersion )
+        if( tagCommit.IsFakeVersion && tagCommit.CI0Version != null && impact.Version != tagCommit.CI0Version )
+        {
+            // The release of a "+fake" base is published under its "--ci.0" name.
+            Throw.DebugAssert( _releaseDatabase != null );
+            impact = _releaseDatabase.GetReleaseInfo( monitor, tagCommit, ci0version: true );
+            if( !visited.Add( impact ) ) return true;
+        }
+        if( tagCommit.IsFakeVersion && tagCommit.CI0Version == null )
         {
             monitor.Warn( $"""
                 Tag 'v{impact.Version}' in '{impact.Repo.DisplayPath}' is a +fake one.

@@ -29,7 +29,8 @@ public sealed partial class HotZonePlugin
     public sealed record AliveVersion( SVersion Version, IReadOnlyList<AlivePackage> Packages, bool IsCurrent );
 
     /// <summary>
-    /// Gets the published versions of a repository (not "local/" nor "building/", not "+fake") that produced at
+    /// Gets the published versions of a repository (not "local/" nor "building/", not "+fake" unless it has a published
+    /// "--ci.0" name) that produced at
     /// least one alive package: a package is alive until it is dead (deprecated and its expiration has passed).
     /// The CI versions and the tombstones are alive like the others: they are published packages.
     /// <para>
@@ -45,14 +46,15 @@ public sealed partial class HotZonePlugin
         var current = info.CurrentStable;
         var result = new List<AliveVersion>();
         foreach( var tc in info.AllTagCommits
-                               .Where( tc => !tc.IsFakeVersion && !tc.IsBuildingOrLocal )
+                               .Where( tc => (!tc.IsFakeVersion || tc.CI0Version != null) && !tc.IsBuildingOrLocal )
                                .OrderByDescending( tc => tc.Version ) )
         {
             var produced = tc.BuildContentInfo?.Produced ?? [];
             var alive = produced.Where( id => !(tc.DeprecatedInfo?.IsDead( id ) ?? false) ).ToList();
             if( alive.Count == 0 ) continue;
             var tombstones = GetTombstones( monitor, tc, alive );
-            result.Add( new AliveVersion( tc.Version,
+            // The release of a "+fake" base is published under its "--ci.0" name.
+            result.Add( new AliveVersion( tc.IsFakeVersion ? tc.CI0Version! : tc.Version,
                                           alive.Select( id => new AlivePackage( id,
                                                                                 tc.DeprecatedInfo?.GetExpiration( id ),
                                                                                 tombstones.Contains( id ) ) ).ToList(),
