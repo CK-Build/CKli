@@ -35,11 +35,8 @@ public sealed partial class BranchModelPlugin
                              Func<IActivityMonitor, BranchName, IPackageVersionResolver?>? versionResolver,
                              bool dryRun = false )
     {
-        var b = _namespace.FindRequired( monitor, branchName );
-        if( b == null )
-        {
-            return false;
-        }
+        if( !FindForRemoval( monitor, branchName, "close", out var b ) ) return false;
+        if( b == null ) return true;
         if( b.IsRoot )
         {
             monitor.Error( "The root branch cannot be closed." );
@@ -107,11 +104,8 @@ public sealed partial class BranchModelPlugin
                                [OptionName( "--dry-run,-d" )]
                                bool dryRun = false )
     {
-        var b = _namespace.FindRequired( monitor, branchName );
-        if( b == null )
-        {
-            return false;
-        }
+        if( !FindForRemoval( monitor, branchName, "discard", out var b ) ) return false;
+        if( b == null ) return true;
         if( b.IsRoot )
         {
             monitor.Error( "The root branch cannot be discarded." );
@@ -123,6 +117,20 @@ public sealed partial class BranchModelPlugin
             return true;
         }
         return RemoveClosedBranch( monitor, b );
+    }
+
+    // Removing a branch is idempotent: a valid branch name that is not in the branch model is a success with nothing
+    // to do (the out branch is null). An invalid branch name is an error.
+    bool FindForRemoval( IActivityMonitor monitor, string branchName, string action, out BranchName? b )
+    {
+        b = _namespace.Find( branchName );
+        if( b != null ) return true;
+        if( !BranchName.TryParseBranchName( monitor, branchName, out _ ) ) return false;
+        monitor.Info( ScreenType.ScreenTag, $"""
+            Branch '{branchName}' is not in the branch model: nothing to {action}.
+            Opened branches are '{_namespace.Branches.Select( b => b.Name ).Concatenate( "', '" )}'.
+            """ );
+        return true;
     }
 
     bool RemoveClosedBranch( IActivityMonitor monitor, BranchName b )
