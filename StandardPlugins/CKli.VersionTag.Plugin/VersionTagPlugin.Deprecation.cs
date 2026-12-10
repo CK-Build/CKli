@@ -56,11 +56,13 @@ public sealed partial class VersionTagPlugin
         Deprecates a version tag by ensuring that an associated "+deprecated" tag appears on the same commit and propagates this deprecation to all its downstream packages.
         The tag annotation contains the actual "Expiration" date at which the packages must be unlisted or deleted from any feeds: this must be set thanks to the --immediate flag or --days option.
         With --package, only these packages of the version are deprecated: the propagation follows their consumers only.
+        With a branch name instead of a version (e.g. "dev/alpha" or "alpha"), every published version of this branch's line
+        (its prereleases and their CI builds) is deprecated in every repository of the World.
         """ )]
     [CommandPath( "version deprecate" )]
     public async Task<bool> DeprecateVersion( IActivityMonitor monitor,
                                               CKliEnv context,
-                                              [Description("The version to deprecate.")]
+                                              [Description("The version to deprecate, or a branch name to deprecate all its versions in the World.")]
                                               string version,
                                               [Description("""Appear in the tag annotation. Defaults to "(unspecified)".""")]
                                               string? reason = null,
@@ -74,6 +76,20 @@ public sealed partial class VersionTagPlugin
                                               [Description("Allow the deprecated tag to already exist and updates it (must not already be expired).")]
                                               bool allowUpdate = false )
     {
+        if( !SVersion.TryParse( version, out _ ) )
+        {
+            var name = version.StartsWith( "dev/", StringComparison.Ordinal ) ? version.Substring( 4 ) : version;
+            var branch = _branchModel.BranchNamespace.Find( name );
+            if( branch != null )
+            {
+                if( package != null && package.Length > 0 )
+                {
+                    monitor.Error( "Option --package cannot be used with a branch name." );
+                    return false;
+                }
+                return await DeprecateBranchAsync( monitor, context, branch, reason, days, immediate, allowUpdate ).ConfigureAwait( false );
+            }
+        }
         // Before the actual deprecation that requires no version tag issue on any repository (because deprecation can touch multiple repositories),
         // we check that the version exists and is not a "local/" one.
         var repo = World.GetDefinedRepo( monitor, context.CurrentDirectory );
@@ -224,6 +240,56 @@ public sealed partial class VersionTagPlugin
             monitor.Info( ScreenType.ScreenTag, $"No published version of package '{packageId}' to deprecate." );
             return true;
         }
+        return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate ).ConfigureAwait( false );
+    }
+
+    /// <summary>
+    /// Deprecates every published version of a branch's line in every repository of the World.
+    /// </summary>
+    async Task<bool> DeprecateBranchAsync( IActivityMonitor monitor,
+                                           CKliEnv context,
+                                           BranchModel.Plugin.BranchName branch,
+                                           string? reason,
+                                           string? days,
+                                           bool immediate,
+                                           bool allowUpdate )
+    {
+        if( branch.VersionKind == CSVersionKind.Stable )
+        {
+            monitor.Error( $"""
+                Branch '{branch.Name}' is the stable branch: its versions can't be deprecated as a whole (the current versions can't be deprecated).
+                Deprecate versions ('ckli version deprecate <version>') or packages ('ckli package deprecate <package>').
+                """ );
+            return false;
+        }
+        if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay )
+            || !TryGetAllWithoutIssue( monitor, out var allInfos ) )
+        {
+            return false;
+        }
+        var roots = new List<(TagCommit, ImmutableArray<string>)>();
+        foreach( var info in allInfos )
+        {
+            foreach( var tc in info.AllTagCommits.OrderByDescending( tc => tc.Version ) )
+            {
+                if( (tc.IsFakeVersion && tc.CI0Version == null) || tc.IsBuildingOrLocal || tc.BuildContentInfo == null ) continue;
+                // A release whose base is a "+fake" is published under its "--ci.0" name.
+                var v = tc.IsFakeVersion ? tc.CI0Version! : tc.Version.SetBuildMetaData( null );
+                if( !branch.Match( v ) || info.CurrentStable == tc ) continue;
+                if( tc.IsDeprecatedVersion && (!allowUpdate || tc.DeprecatedInfo!.HasExpired || tc.DeprecatedInfo.FindEntry( [] ) == null) )
+                {
+                    monitor.Trace( $"'{info.Repo.DisplayPath}/v{v}' is already deprecated." );
+                    continue;
+                }
+                roots.Add( (tc, ImmutableArray<string>.Empty) );
+            }
+        }
+        if( roots.Count == 0 )
+        {
+            monitor.Info( ScreenType.ScreenTag, $"No published version of branch '{branch.Name}' to deprecate." );
+            return true;
+        }
+        monitor.Info( ScreenType.ScreenTag, $"Deprecating {roots.Count} version(s) of branch '{branch.Name}'." );
         return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate ).ConfigureAwait( false );
     }
 
