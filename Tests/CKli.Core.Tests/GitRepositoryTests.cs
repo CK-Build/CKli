@@ -518,6 +518,53 @@ public partial class GitRepositoryTests
         return c;
     }
 
+    /// <summary>
+    /// Deleting is idempotent: when the remote tracking branch is gone while a local branch still tracks it,
+    /// deleting the local branch "with its tracked branch" must succeed (it used to throw a NotFoundException on
+    /// the gone tracked branch and the local branch was kept).
+    /// <para>
+    /// FetchRemoteBranches( prune: true ) removes such doomed associations, but a prune outside of CKli
+    /// ("git fetch --prune" run by hand) leaves them.
+    /// </para>
+    /// </summary>
+    [Test]
+    public void deleting_a_branch_whose_tracked_branch_is_gone_succeeds()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var remotes = TestEnv.OpenRemotes( "One" );
+        var remoteUrl = remotes.GetUriFor( "OneRepo" );
+
+        var timPath = context.CurrentDirectory.AppendPart( "Tim" );
+        using var tim = GitRepository.Clone( TestHelper.Monitor,
+                                             new GitRepositoryKey( context.SecretsStore, remoteUrl, true ),
+                                             context.Committer,
+                                             timPath,
+                                             timPath.LastPart ).ShouldNotBeNull();
+        var bobPath = context.CurrentDirectory.AppendPart( "Bob" );
+        using var bob = GitRepository.Clone( TestHelper.Monitor,
+                                             new GitRepositoryKey( context.SecretsStore, remoteUrl, true ),
+                                             context.Committer,
+                                             bobPath,
+                                             bobPath.LastPart ).ShouldNotBeNull();
+
+        CreateBranchAndPush( tim, 1 );
+        bob.FetchRemoteBranches( TestHelper.Monitor, withTags: false ).ShouldBeTrue();
+        bob.GetBranch( TestHelper.Monitor, "test-1" ).ShouldNotBeNull().IsTracking.ShouldBeTrue();
+
+        // The remote tracking branch is pruned outside of CKli: Bob's local branch still tracks it.
+        bob.Repository.Refs.Remove( "refs/remotes/origin/test-1" );
+        bob.Repository.Branches["refs/remotes/origin/test-1"].ShouldBeNull();
+        var bobBranch = bob.Repository.Branches["test-1"].ShouldNotBeNull();
+        bobBranch.TrackedBranch.ShouldNotBeNull( "The local branch still tracks the gone remote branch." );
+
+        using( TestHelper.Monitor.CollectEntries( out var entries ) )
+        {
+            bob.DeleteBranch( TestHelper.Monitor, bobBranch, DeleteGitBranchMode.WithTrackedBranch ).ShouldBeTrue();
+            entries.ShouldBeEmpty();
+        }
+        bob.Repository.Branches["test-1"].ShouldBeNull();
+    }
+
     static void CreateBranchAndPush( GitRepository r, int i )
     {
         var bName = $"test-{i}";

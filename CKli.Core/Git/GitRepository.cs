@@ -1152,7 +1152,9 @@ public sealed partial class GitRepository : IDisposable
                             remoteRemoved = true;
                         }
                     }
-                    if( !remoteRemoved )
+                    // The remote branch may be gone (deleted and pruned by a fetch) while the local branch still tracks
+                    // it: deleting is idempotent, there's nothing to remove then.
+                    if( !remoteRemoved && _git.Refs[t.CanonicalName] != null )
                     {
                         _git.Branches.Remove( t );
                     }
