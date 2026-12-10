@@ -50,7 +50,7 @@ public sealed partial class VersionTagPlugin
                                                 IEnumerable<Repo> repos,
                                                 BranchModel.Plugin.BranchName branch )
     {
-        bool isStable = branch.VersionKind == CSVersionKind.None;
+        bool isStable = branch.VersionKind == CSVersionKind.Stable;
         var releases = repos.Distinct()
                             .SelectMany( r => Get( monitor, r ).AllTagCommits )
                             .Where( tc => tc.DeprecatedInfo != null
