@@ -1077,8 +1077,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 // cannot be parsed (reason, expiration, build content), we catch them here (these are
                 // issues currently exposed as "RemovableTag" issues) to avoid too complex error handling.
                 //
-                // We consider that a CI build version cannot be +fake or +deprecated and
-                // we collect these as errors to simplify the system.
+                // A CI build version cannot be +fake (the parser rejects it) but it can be +deprecated: it is a
+                // published version like any other one.
                 //
                 DeprecatedTagInfo? deprecatedInfo = null;
                 if( v.HasDeprecatedMetadata && !DeprecatedTagInfo.TryParse( t.Annotation?.Message, out deprecatedInfo ) )
@@ -1088,8 +1088,8 @@ public sealed partial class VersionTagPlugin : PrimaryRepoPlugin<VersionTagInfo>
                 }
                 else
                 {
-                    Throw.DebugAssert( "A CI version has no +fake and +deprecated (+invalid is possible but has been handled above).",
-                                       !v.IsCI || !v.HasFakeMetadata && deprecatedInfo == null );
+                    Throw.DebugAssert( "A CI version has no +fake (+invalid is possible but has been handled above).",
+                                       !v.IsCI || !v.HasFakeMetadata );
                     if( v.CINumber == 0 )
                     {
                         // This list will be processed after all other processes to either:
