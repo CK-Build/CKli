@@ -181,7 +181,7 @@ public sealed class TagCommit : IComparable<TagCommit>, IEquatable<TagCommit>, B
     /// <summary>
     /// Gets whether this release is dead: it is deprecated as a whole and every package it produced is dead.
     /// </summary>
-    public bool IsDeadVersion => _deprecatedInfo != null && _deprecatedInfo.HasExpired;
+    public bool IsDeadVersion => _deprecatedInfo != null && _deprecatedInfo.IsDeadRelease;
 
     /// <summary>
     /// Gets the deprecated info parsed from the "+deprecated" tag if <see cref="HasDeprecatedPackages"/> is true.

@@ -205,7 +205,7 @@ public sealed partial class VersionTagPlugin
                 var packages = tc.BuildContentInfo.Produced.Length == 1 ? ImmutableArray<string>.Empty : [id];
                 if( tc.DeprecatedInfo != null && tc.DeprecatedInfo.IsDeprecated( id ) )
                 {
-                    if( tc.DeprecatedInfo.IsDead( id ) || !allowUpdate || tc.DeprecatedInfo.FindEntry( packages ) == null )
+                    if( tc.DeprecatedInfo.IsExpired( id ) || !allowUpdate || tc.DeprecatedInfo.FindEntry( packages ) == null )
                     {
                         monitor.Trace( $"Package '{id}' is already deprecated in '{info.Repo.DisplayPath}/v{tc.Version}'." );
                         continue;

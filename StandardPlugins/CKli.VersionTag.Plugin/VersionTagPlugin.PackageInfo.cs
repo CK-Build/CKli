@@ -20,7 +20,8 @@ public sealed partial class VersionTagPlugin
                                   bool IsCurrent,
                                   bool IsTombstone,
                                   DeprecationEntry? Deprecation,
-                                  bool IsDead );
+                                  bool IsDead,
+                                  bool IsExpiring );
 
     /// <summary>
     /// Displays the published versions of a package.
@@ -90,7 +91,8 @@ public sealed partial class VersionTagPlugin
                                                   info.CurrentStable == tc,
                                                   TombstoneDetector?.IsTombstone( monitor, tc, found ) ?? false,
                                                   deprecation,
-                                                  isDead ) );
+                                                  isDead,
+                                                  tc.DeprecatedInfo?.IsExpiring( found ) ?? false ) );
             }
         }
         if( id == null )
@@ -128,7 +130,7 @@ public sealed partial class VersionTagPlugin
                     {
                         ["version"] = v.Version.ToString(),
                         ["ci0Name"] = v.CI0Name?.ToString(),
-                        ["state"] = v.IsDead ? "dead" : v.Deprecation != null ? "deprecated" : "regular",
+                        ["state"] = v.IsDead ? "dead" : v.IsExpiring ? "expiring" : v.Deprecation != null ? "deprecated" : "regular",
                         ["current"] = v.IsCurrent,
                         ["tombstone"] = v.IsTombstone,
                         ["expiration"] = v.Deprecation?.Expiration.ToString( "o" ),
@@ -167,6 +169,7 @@ public sealed partial class VersionTagPlugin
                     if( v.IsCurrent ) text += " (current version)";
                     if( v.IsTombstone ) text += " (tombstone)";
                     if( v.IsDead ) text += $" dead since {v.Deprecation!.Expiration:o}: {v.Deprecation.Reason}";
+                    else if( v.IsExpiring ) text += $" expired on {v.Deprecation!.Expiration:o}, not cleaned: {v.Deprecation.Reason}";
                     else if( v.Deprecation != null ) text += $" deprecated until {v.Deprecation.Expiration:o}: {v.Deprecation.Reason}";
                     lines.Add( s.Text( text ).Box( marginLeft: 2 ) );
                     if( consumers )

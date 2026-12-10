@@ -17,7 +17,13 @@ public sealed partial class HotZonePlugin
     /// <param name="Id">The package identifier.</param>
     /// <param name="Expiration">The day it dies when it is deprecated, null when it is not deprecated.</param>
     /// <param name="IsTombstone">Whether the package is a tombstone (see "ckli project retire").</param>
-    public sealed record AlivePackage( string Id, DateOnly? Expiration, bool IsTombstone );
+    public sealed record AlivePackage( string Id, DateOnly? Expiration, bool IsTombstone )
+    {
+        /// <summary>
+        /// Gets whether the deprecation of this package has expired but it has not been cleaned yet.
+        /// </summary>
+        public bool IsExpiring => Expiration.HasValue && Expiration.Value <= DateOnly.FromDateTime( DateTime.UtcNow );
+    }
 
     /// <summary>
     /// A published version whose packages are not all dead: they may need a fix, that can't be done once the
@@ -31,7 +37,8 @@ public sealed partial class HotZonePlugin
     /// <summary>
     /// Gets the published versions of a repository (not "local/" nor "building/", not "+fake" unless it has a published
     /// "--ci.0" name) that produced at
-    /// least one alive package: a package is alive until it is dead (deprecated and its expiration has passed).
+    /// least one alive package: a package is alive until it is dead (deprecated, its expiration has passed and it has been
+    /// cleaned by "ckli version cleanup").
     /// The CI versions and the tombstones are alive like the others: they are published packages.
     /// <para>
     /// The version tags must have no issue (see <see cref="VersionTagInfo.HasIssue"/>) for this to be reliable.
@@ -136,9 +143,13 @@ public sealed partial class HotZonePlugin
         {
             advice.Add( $"Deprecate them ('ckli package deprecate <package>', or 'ckli version deprecate <version>' in '{name}')." );
         }
-        if( alive.Any( a => a.Packages.Any( p => p.Expiration != null ) ) )
+        if( alive.Any( a => a.Packages.Any( p => p.Expiration != null && !p.IsExpiring ) ) )
         {
             advice.Add( "A deprecated package is alive until its expiration: wait for it, or expire it now ('--allow-update --immediate')." );
+        }
+        if( alive.Any( a => a.Packages.Any( p => p.IsExpiring ) ) )
+        {
+            advice.Add( "An expired package is alive until it is cleaned: run 'ckli version cleanup'." );
         }
         Refuse( $"""
                  {alive.Count} published version(s) of '{name}' are still alive: they may need a fix that can't be done once the repository is removed.
@@ -149,7 +160,11 @@ public sealed partial class HotZonePlugin
         static string ToText( AlivePackage p )
         {
             var s = p.IsTombstone ? $"{p.Id} (tombstone)" : p.Id;
-            return p.Expiration != null ? $"{s} (deprecated until {p.Expiration.Value:o})" : s;
+            return p.Expiration == null
+                    ? s
+                    : p.IsExpiring
+                        ? $"{s} (expired on {p.Expiration.Value:o}, not cleaned)"
+                        : $"{s} (deprecated until {p.Expiration.Value:o})";
         }
 
         // Returns false when the removal is refused: the error is logged and the event is failed.

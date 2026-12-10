@@ -14,9 +14,11 @@ namespace CKli.VersionTag.Plugin;
 /// Captures the "+deprecated" annotated tag message: one or more <see cref="Entries"/> followed by the
 /// <see cref="ContentInfo"/> of the release.
 /// <para>
-/// A release's package is deprecated when an entry covers it, and dead when the earliest expiration of the entries
-/// that cover it has passed. The release is fully deprecated when every package it produced is deprecated
-/// (<see cref="IsWholeRelease"/>), and dead when every package it produced is dead (<see cref="HasExpired"/>).
+/// A release's package is deprecated when an entry covers it, expired when the earliest expiration of the entries
+/// that cover it has passed, and dead when an expired entry that covers it has been cleaned ("Cleaned:" line): until
+/// then it is expiring, and still alive. The release is fully deprecated when every package it produced is deprecated
+/// (<see cref="IsWholeRelease"/>), expired when every package is expired (<see cref="HasExpired"/>) and dead when every
+/// package is dead (<see cref="IsDeadRelease"/>).
 /// </para>
 /// </summary>
 [DebuggerDisplay( "{ToString()}" )]
@@ -72,13 +74,21 @@ public sealed class DeprecatedTagInfo
                                   || _contentInfo.Produced.All( p => _entries.Any( e => e.Covers( p ) ) );
 
     /// <summary>
-    /// Gets whether the release is dead: every package it produced is dead.
-    /// The version tag can be removed and the packages must leave the feeds.
+    /// Gets whether the release has expired: every package it produced is expired.
+    /// The version tag can be removed and the packages must leave the feeds (they are dead once cleaned).
     /// </summary>
     public bool HasExpired => IsWholeRelease
                               && (_contentInfo.Produced.Length > 0
-                                    ? _contentInfo.Produced.All( IsDead )
+                                    ? _contentInfo.Produced.All( IsExpired )
                                     : _entries.All( e => e.HasExpired ));
+
+    /// <summary>
+    /// Gets whether the release is dead: every package it produced is dead (expired and cleaned).
+    /// </summary>
+    public bool IsDeadRelease => IsWholeRelease
+                                 && (_contentInfo.Produced.Length > 0
+                                       ? _contentInfo.Produced.All( IsDead )
+                                       : _entries.All( e => e.IsDead ));
 
     /// <summary>
     /// Gets the day the package dies: the earliest expiration of the entries that cover it.
@@ -107,15 +117,30 @@ public sealed class DeprecatedTagInfo
     public bool IsDeprecated( string packageId ) => _entries.Any( e => e.Covers( packageId ) );
 
     /// <summary>
-    /// Gets whether the package is dead.
+    /// Gets whether the package is expired (it may not be cleaned yet).
     /// </summary>
     /// <param name="packageId">The package identifier.</param>
     /// <returns>True if the package is deprecated and its expiration has passed.</returns>
-    public bool IsDead( string packageId )
+    public bool IsExpired( string packageId )
     {
         var d = GetExpiration( packageId );
         return d.HasValue && d.Value <= DateOnly.FromDateTime( DateTime.UtcNow );
     }
+
+    /// <summary>
+    /// Gets whether the package is dead: an entry that covers it has expired and has been cleaned.
+    /// </summary>
+    /// <param name="packageId">The package identifier.</param>
+    /// <returns>True if the package is dead.</returns>
+    public bool IsDead( string packageId ) => _entries.Any( e => e.IsDead && e.Covers( packageId ) );
+
+    /// <summary>
+    /// Gets whether the package is expiring: its deprecation has expired but it has not been cleaned yet.
+    /// It is still alive.
+    /// </summary>
+    /// <param name="packageId">The package identifier.</param>
+    /// <returns>True if the package is expiring.</returns>
+    public bool IsExpiring( string packageId ) => IsExpired( packageId ) && !IsDead( packageId );
 
     /// <summary>
     /// Finds the entry that covers exactly the same packages as <paramref name="packages"/>.
@@ -158,6 +183,14 @@ public sealed class DeprecatedTagInfo
             if( !e.IsWholeRelease )
             {
                 b.Append( "Packages: " ).AppendJoin( ", ", e.Packages ).AppendLine();
+            }
+            if( e.Cleaned.HasValue )
+            {
+                b.Append( "Cleaned: " ).Append( e.Cleaned.Value.ToString( "o" ) ).AppendLine();
+                if( !e.Kept.IsEmpty )
+                {
+                    b.Append( "Kept: " ).AppendJoin( ", ", e.Kept ).AppendLine();
+                }
             }
         }
         _contentInfo.Write( b );
@@ -216,7 +249,34 @@ public sealed class DeprecatedTagInfo
                 }
                 text.SkipWhiteSpaces();
             }
-            entries.Add( new DeprecationEntry( expiration, days, reason, packages ) );
+            DateOnly? cleaned = null;
+            var kept = ImmutableArray<string>.Empty;
+            if( text.TryMatch( "Cleaned:" ) )
+            {
+                if( !(text.SkipWhiteSpaces() && TryReadDateOnly( ref text, out var c )) )
+                {
+                    info = null;
+                    return false;
+                }
+                cleaned = c;
+                text.SkipWhiteSpaces();
+                if( text.TryMatch( "Kept:" ) )
+                {
+                    if( !(text.SkipWhiteSpaces() && TryReadLine( ref text, out var line )) )
+                    {
+                        info = null;
+                        return false;
+                    }
+                    kept = line.Split( ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries ).ToImmutableArray();
+                    if( kept.IsEmpty )
+                    {
+                        info = null;
+                        return false;
+                    }
+                    text.SkipWhiteSpaces();
+                }
+            }
+            entries.Add( new DeprecationEntry( expiration, days, reason, packages, cleaned, kept ) );
         }
         if( entries.Count > 0 && BuildContentInfo.TryParse( text, out var contentInfo ) )
         {
