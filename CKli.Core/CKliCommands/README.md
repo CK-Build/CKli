@@ -827,12 +827,14 @@ takes a `;` separated list of paths and refuses an entry that escapes the reposi
 Both sides of this are deliberately **manual**, and it is up to each plugin to implement them:
 - the supported attributes are the ones a plugin describes in the message it publishes on the `PluginInfo`
   event — this is what `plugin info` displays;
-- writing them is the plugin's `OnPluginSetAsync` override.
+- writing them is the plugin's `OnPluginSetAsync` override (`PluginConfiguration.SetBooleanAttribute`,
+  `SetPositiveIntegerAttribute` or `SetAttribute`).
 
 The 4 Standard Plugins that currently support attributes are
 [`BranchModel`](../../StandardPlugins/CKli.BranchModel.Plugin/README.md#configuration-xml) (`AutoFixDevBranch`),
 [`VersionTag`](../../StandardPlugins/CKli.VersionTag.Plugin/README.md#configuration) (`AutoFixRemovableTag`,
-`RemoveUselessFakeTag`),
+`RemoveUselessFakeTag`, and the deprecation policy: `DeprecationPolicyEnabled`, `DeprecationDays`, `KeepSupersededCI`,
+`KeepLastCICount`, `KeepLastCIDays`, `KeepSupersededPrerelease`, `KeepClosedBranchVersions`),
 [`Publish`](../../StandardPlugins/CKli.Publish.Plugin/README.md#configuration) (`KeepLocalReleaseAfterPublish`) and
 [`Build`](../../StandardPlugins/CKli.Build.Plugin/README.md#configuration) (`DeleteBeforeBuild`, `ReleaseOnWindows`).
 

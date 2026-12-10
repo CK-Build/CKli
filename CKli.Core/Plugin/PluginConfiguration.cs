@@ -136,6 +136,26 @@ public sealed class PluginConfiguration
         return SetAttribute( monitor, name, value );
     }
 
+    /// <summary>
+    /// Sets or removes (when <paramref name="value"/> is null) a positive (or zero) integer attribute of this configuration.
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="name">The attribute name.</param>
+    /// <param name="value">The integer value. Null removes the attribute.</param>
+    /// <returns>True on success, false if the value is invalid or on error.</returns>
+    public bool SetPositiveIntegerAttribute( IActivityMonitor monitor, XName name, string? value )
+    {
+        if( value != null && (!int.TryParse( value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var i ) || i < 0) )
+        {
+            monitor.Error( $"""
+                Invalid value '{value}' for the integer attribute '{name}' of the '{_context.PluginInfo.PluginName}' plugin.
+                It must be a positive (or zero) integer.
+                """ );
+            return false;
+        }
+        return SetAttribute( monitor, name, value );
+    }
+
     internal void ClearRepoConfiguration()
     {
         Throw.DebugAssert( _repo != null && !IsEmptyConfiguration );
