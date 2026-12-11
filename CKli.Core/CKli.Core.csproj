@@ -7,7 +7,7 @@
   <ItemGroup>
     <PackageReference Include="CK.PerfectEvent" Version="30.0.0" />
     <PackageReference Include="CK.SVersion" Version="0.3.0" />
-    <PackageReference Include="CK.Packaging.Abstractions" Version="0.7.0--ci.2" />
+    <PackageReference Include="CK.Packaging.Abstractions" Version="0.7.0" />
     <PackageReference Include="CK.CanaryPackage" Version="1.0.0" />
     <PackageReference Include="CK.Monitoring" Version="28.0.0" />
     <PackageReference Include="LibGit2Sharp" Version="0.32.0" />
