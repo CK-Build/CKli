@@ -62,6 +62,7 @@ public sealed partial class BuildPlugin
         using( monitor.OpenInfo( $"Checking the recorded profiles of {references.Count} World Reference(s) for branch '{branchName}'." ) )
         {
             var consumed = CollectConsumedExternals( roadmap );
+            var keys = isRegular ? CollectConfiguratorKeys( roadmap ) : [];
             var upstreams = ImmutableArray.CreateBuilder<PublishedProfile>();
             bool success = true;
             foreach( var r in references )
@@ -84,6 +85,21 @@ public sealed partial class BuildPlugin
                     monitor.Error( $"""
                         Reference '{r.Url}': the recorded profile 'v{recorded}' is a CI one and a regular build cannot be aligned on a CI publication.
                         Run 'ckli deps update' (without --ci) to align this World on a regular profile.
+                        """ );
+                    success = false;
+                    continue;
+                }
+                // The "$configurator" of a solution of this World that names the reference must name its recorded
+                // profile: "deps update" writes both.
+                var stale = keys.Where( k => k.Key.Designates( r ) && k.Key.Version != recorded.ToString() )
+                                .Select( k => $"'{k.Repo.DisplayPath}/{ConfiguratorKey.FileName}' names '{k.Key.Version ?? "no version"}'." )
+                                .ToList();
+                if( stale.Count > 0 )
+                {
+                    monitor.Error( $"""
+                        Reference '{r.Url}': the "$configurator" of a {ConfiguratorKey.FileName} doesn't name the recorded profile 'v{recorded}':
+                        {stale.Concatenate( Environment.NewLine )}
+                        Run 'ckli deps update' to align them.
                         """ );
                     success = false;
                     continue;
@@ -126,6 +142,26 @@ public sealed partial class BuildPlugin
             if( success ) roadmap.UpstreamProfiles = upstreams.DrainToImmutable();
             return success;
         }
+    }
+
+    // The "$configurator" keys of the root ckonf.json of the solutions, as they will be built: the content of the
+    // "dev/" branch, or of the branch.
+    static List<(Repo Repo, ConfiguratorKey Key)> CollectConfiguratorKeys( Roadmap roadmap )
+    {
+        var result = new List<(Repo, ConfiguratorKey)>();
+        var branchName = roadmap.Graph.BranchName;
+        foreach( var s in roadmap.OrderedSolutions )
+        {
+            var b = s.Solution.BranchInfo.Branches[branchName.Index];
+            var commit = b.GitDevBranch?.Tip ?? b.GitBranch?.Tip;
+            if( commit?[ConfiguratorKey.FileName]?.Target is not LibGit2Sharp.Blob blob ) continue;
+            using var stream = blob.GetContentStream();
+            using var buffer = new System.IO.MemoryStream();
+            stream.CopyTo( buffer );
+            var key = ConfiguratorKey.Read( buffer.ToArray() );
+            if( key != null ) result.Add( (s.Repo, key) );
+        }
+        return result;
     }
 
     /// <summary>

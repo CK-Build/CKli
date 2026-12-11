@@ -170,9 +170,16 @@ public sealed partial class BuildPlugin
 
     // Writes the upgrades: the participants come upstream first (Upgrades is ordered by the solutions'
     // OrderedIndex). Everything here is repo-local.
+    // The "$configurator":Version of the root ckonf.json of the pivots is written too, in the same commit as the
+    // package versions, also when no package moves (see UpdateConfiguratorKey).
     bool Apply( IActivityMonitor monitor, CKliEnv context, UpgradeMap map, BranchName branchName, bool allowDowngrade )
     {
-        if( map.IsEmpty ) return true;
+        var keyUpdates = GetConfiguratorKeyUpdates( monitor, map, branchName );
+        if( keyUpdates == null ) return false;
+        if( map.IsEmpty )
+        {
+            return ApplyConfiguratorKeyUpdates( monitor, context, map, branchName, keyUpdates );
+        }
         if( map.DowngradeCount > 0 && !allowDowngrade )
         {
             monitor.Error( $"""
@@ -216,10 +223,12 @@ public sealed partial class BuildPlugin
                             a reference may be centrally managed in a file this update doesn't reach.
                             """ );
                     }
+                    if( keyUpdates.Remove( repo ) && !UpdateConfiguratorKey( monitor, map, repo ) ) return false;
                     if( !b.Commit( monitor, CreateCommitMessage( r ) ) ) return false;
                 }
             }
         }
+        if( !ApplyConfiguratorKeyUpdates( monitor, context, map, branchName, keyUpdates ) ) return false;
         if( context.Screen is not JsonScreen )
         {
             context.Screen.Display( context.Screen.ScreenType.Text( $"""
@@ -228,6 +237,93 @@ public sealed partial class BuildPlugin
                 """ ) );
         }
         return true;
+    }
+
+    // The pivots whose root ckonf.json "$configurator" designates a World Reference and doesn't name the profile chosen
+    // for it. The content is the one that has been analyzed: the "dev/" branch, the branch, or the commit the branch
+    // will be created at.
+    HashSet<Repo>? GetConfiguratorKeyUpdates( IActivityMonitor monitor, UpgradeMap map, BranchName branchName )
+    {
+        var result = new HashSet<Repo>();
+        if( map.ReferenceProfiles.Length == 0 ) return result;
+        foreach( var s in map.Graph.Solutions )
+        {
+            // Without pivots (--all), every solution is considered (IsPivot is false then).
+            if( map.Graph.HasPivots && !s.IsPivot ) continue;
+            var b = s.BranchInfo.Branches[branchName.Index];
+            var commit = b.GitDevBranch?.Tip ?? b.GitBranch?.Tip ?? b.GetStartCommit( monitor );
+            if( commit == null ) return null;
+            if( commit[ConfiguratorKey.FileName]?.Target is not LibGit2Sharp.Blob blob ) continue;
+            if( GetConfiguratorKeyUpdate( monitor, map, s.Repo, ReadBlob( blob ) ) != null )
+            {
+                result.Add( s.Repo );
+            }
+        }
+        return result;
+    }
+
+    static byte[] ReadBlob( LibGit2Sharp.Blob blob )
+    {
+        using var stream = blob.GetContentStream();
+        using var buffer = new System.IO.MemoryStream();
+        stream.CopyTo( buffer );
+        return buffer.ToArray();
+    }
+
+    // The repositories whose only change is their "$configurator":Version.
+    bool ApplyConfiguratorKeyUpdates( IActivityMonitor monitor, CKliEnv context, UpgradeMap map, BranchName branchName, HashSet<Repo> keyUpdates )
+    {
+        foreach( var s in map.Graph.Solutions )
+        {
+            if( !keyUpdates.Contains( s.Repo ) ) continue;
+            var b = s.BranchInfo.Branches[branchName.Index];
+            if( !b.Exists && !b.EnsureExists( monitor ) ) return false;
+            b.EnsureDevBranch();
+            if( !s.Repo.GitRepository.Checkout( monitor, b.GitDevBranch ) ) return false;
+            if( !UpdateConfiguratorKey( monitor, map, s.Repo ) ) return false;
+            if( !b.Commit( monitor, $"chore: the \"$configurator\" of {ConfiguratorKey.FileName} names the aligned profile." ) ) return false;
+        }
+        if( keyUpdates.Count > 0 && context.Screen is not JsonScreen )
+        {
+            context.Screen.Display( context.Screen.ScreenType.Text( $"Updated the \"$configurator\" Version of {ConfiguratorKey.FileName} in {keyUpdates.Count} repositories on '{branchName.DevName}'." ) );
+        }
+        return true;
+    }
+
+    // Updates the working folder's ckonf.json of a repository (checked out on the "dev/" branch).
+    static bool UpdateConfiguratorKey( IActivityMonitor monitor, UpgradeMap map, Repo repo )
+    {
+        var path = repo.WorkingFolder.AppendPart( ConfiguratorKey.FileName );
+        try
+        {
+            if( !System.IO.File.Exists( path ) ) return true;
+            var content = System.IO.File.ReadAllBytes( path );
+            var updated = GetConfiguratorKeyUpdate( monitor, map, repo, content );
+            if( updated != null ) System.IO.File.WriteAllBytes( path, updated );
+            return true;
+        }
+        catch( Exception ex )
+        {
+            monitor.Error( $"While updating '{path}'.", ex );
+            return false;
+        }
+    }
+
+    // A1: the "$configurator":Version of a ckonf.json whose World is a World Reference names the profile chosen for
+    // that reference. Returns the new content when it must change, null otherwise.
+    static byte[]? GetConfiguratorKeyUpdate( IActivityMonitor monitor, UpgradeMap map, Repo repo, byte[] content )
+    {
+        var key = ConfiguratorKey.Read( content );
+        if( key == null ) return null;
+        foreach( var (r, p) in map.ReferenceProfiles )
+        {
+            if( !key.Designates( r ) ) continue;
+            var version = p.Version.ToString();
+            if( key.Version == version ) return null;
+            monitor.Info( $"'{repo.DisplayPath}/{ConfiguratorKey.FileName}': \"$configurator\" Version '{version}'{(key.Version != null ? $" (was '{key.Version}')" : "")}." );
+            return key.SetVersion( content, version );
+        }
+        return null;
     }
 
     // The JSON counterpart of DisplayUpgrades:
