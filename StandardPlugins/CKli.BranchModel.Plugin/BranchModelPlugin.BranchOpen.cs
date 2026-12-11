@@ -89,7 +89,8 @@ public sealed partial class BranchModelPlugin
                 }
                 what = "the currently checked out branch ";
             }
-            var parentBranch = _namespace.Find( parent );
+            // A "dev/" branch designates its base branch: "dev/stable" is the parent "stable".
+            var parentBranch = _namespace.Find( _namespace.RemoveDevPrefix( parent, out _ ) );
             if( parentBranch == null )
             {
                 monitor.Error( $"""
