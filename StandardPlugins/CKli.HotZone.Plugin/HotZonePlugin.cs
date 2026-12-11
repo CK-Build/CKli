@@ -160,6 +160,18 @@ public sealed partial class HotZonePlugin : PrimaryPluginBase, ITombstoneDetecto
                     //   But for non-ci builds, we initially consider the "/dev" only for the repos that are in pivots.
                     bool isDevSolution = (hotBranch.BranchName == branchName) && (isCIBuild || isContainedInPivots);
 
+                    // Exception to "an upstream is read from its regular branch": when the regular branch doesn't
+                    // contain the LastStable while the "dev/" branch does (a root "+fake" integrated in "dev/" but not
+                    // released yet), the regular branch can't be versioned at all: the repository has pending work
+                    // that defines its hot zone, it is a dev solution (read from "dev/" and built).
+                    if( !isDevSolution
+                        && hotBranch.BranchName == branchName
+                        && hotBranch.GitDevBranch != null
+                        && MustBeReadFromDev( monitor, repo, hotBranch.GitBranch!.Tip, hotBranch.GitDevBranch.Tip ) )
+                    {
+                        isDevSolution = true;
+                    }
+
                     // When the graph branch doesn't exist in this repository, the solution must be read from the
                     // commit that branch would be created at: the BranchLinkType decides it and EnsureExists
                     // creates the branch there, so what is analyzed is what the branch will start with.
@@ -190,6 +202,18 @@ public sealed partial class HotZonePlugin : PrimaryPluginBase, ITombstoneDetecto
                         : null;
             }
         }
+    }
+
+    // A repository with version tag issues is not considered here: the issue is reported when the versions are computed.
+    bool MustBeReadFromDev( IActivityMonitor monitor, Repo repo, Commit regularTip, Commit devTip )
+    {
+        var hotZone = _versionTag.Get( monitor, repo ) is { HasIssue: false } info ? info.HotZone : null;
+        if( hotZone == null || hotZone.GetTagCommitTree( regularTip ) != null || hotZone.GetTagCommitTree( devTip ) == null )
+        {
+            return false;
+        }
+        monitor.Info( $"'{repo.DisplayPath}': the regular branch tip '{regularTip.Sha.AsSpan( 0, 7 )}' doesn't contain {hotZone.LastStable} but its \"dev/\" branch does: it is read from its \"dev/\" branch." );
+        return true;
     }
 
     /// <summary>
