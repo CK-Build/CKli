@@ -490,10 +490,14 @@ on this machine.
   CI build, which checks no upstream).
 - **Its feeds:** the local feed first (named `$Local`, the absolute path of `$Local/NuGet`: the packages built and
   not yet published), then the World's feeds (for the released ones).
-- **Its version:** the build date and an exploratory branch name that marks it: `local` for the root branch,
-  `{branch}-local` for the other ones (`2026.12.11-0.local`, `2026.12.11-0.alpha-local`, `2026.12.11-0.uc-local`
-  for `explo/uc`; see `PublishPlugin.CreateLocalProfileVersion`). It only tells it apart from the published profiles
-  when they are side by side.
+- **Its version:** unique per local build, as a published version names one content (a tool that identifies a
+  profile by its version, the CK configurator, sees a rebuild as a new profile). The build date, an exploratory branch
+  name that marks it (`local` for the root branch, `{branch}-local` for the other ones) and a CI number:
+  `2026.12.11-0.local.0.ci.0`, `2026.12.11-0.alpha-local.0.ci.3`, `2026.12.11-0.uc-local.0.ci.1` for `explo/uc` (see
+  `PublishPlugin.CreateLocalProfileVersion`). The CI number is 0 for the first local profile of a date and a branch,
+  the previous file's plus one when it has the same date and branch (another date or branch, no previous file or an
+  unreadable one: 0). A build that writes nothing (a failure, a `--dry-run`) doesn't consume a number. The branch name
+  only tells a local profile apart from the published ones when they are side by side.
 - **Not gated:** a local build may hold discrepancies (a repository out of a `--focus` built against a previous version
   of a package that has been rebuilt since, two versions of an external package). The profile carries the produced
   versions (the greatest external one) and one warning lists the discrepancies. A reader matches the produced versions:

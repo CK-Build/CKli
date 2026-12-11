@@ -558,18 +558,24 @@ public sealed class PublishPlugin : PrimaryPluginBase
     public NormalizedPath LocalProfilePath => World.Name.LocalDataFolder.AppendPart( StackLayout.LocalProfileFileName );
 
     /// <summary>
-    /// Gets the version of the local profile of a build: the build date and an exploratory branch name that marks
-    /// it, "local" for the root branch, "{branch}-local" for the other ones
-    /// ("2026.12.11-0.local", "2026.12.11-0.alpha-local", "2026.12.11-0.uc-local" for "explo/uc").
+    /// Gets the version of the local profile of a build: the build date, an exploratory branch name that marks it
+    /// ("local" for the root branch, "{branch}-local" for the other ones) and a CI number that makes it unique:
+    /// "2026.12.11-0.local.0.ci.0", "2026.12.11-0.alpha-local.0.ci.3", "2026.12.11-0.uc-local.0.ci.1" for "explo/uc".
     /// <para>
-    /// A local profile is never in a Published folder: this only tells it apart from the published ones
-    /// when they are side by side (a cache of the profiles by version).
+    /// A version names one content, as a published one does: a tool that identifies a profile by its version (the
+    /// CK configurator) sees a rebuild as a new profile. The CI number is 0 for the first local profile of a date and a
+    /// branch, the one of the <paramref name="previous"/> local profile plus one when it has the same date and branch.
+    /// </para>
+    /// <para>
+    /// A local profile is never in a Published folder: its branch name only tells it apart from the published ones
+    /// when they are side by side.
     /// </para>
     /// </summary>
     /// <param name="branch">The built branch.</param>
     /// <param name="buildDate">The build date (UTC).</param>
+    /// <param name="previous">The version of the previous local profile, null when there is none (or it can't be read).</param>
     /// <returns>The local profile version.</returns>
-    public static TimeVersion CreateLocalProfileVersion( BranchName branch, DateTime buildDate )
+    public static TimeVersion CreateLocalProfileVersion( BranchName branch, DateTime buildDate, TimeVersion? previous = null )
     {
         // The VersionBranchName is "" for the root branch, "alpha".."zulu" or "explo/{name}".
         var name = branch.VersionKind switch
@@ -578,7 +584,27 @@ public sealed class PublishPlugin : PrimaryPluginBase
             CSVersionKind.Exploratory => $"{branch.ExploratoryName}-local",
             _ => $"{branch.VersionBranchName}-local"
         };
-        return TimeVersion.Create( DateOnly.FromDateTime( buildDate ) ).SetExploratoryName( name );
+        var v = TimeVersion.Create( DateOnly.FromDateTime( buildDate ) ).SetExploratoryName( name );
+        // A previous local profile without CI number (CKli 0.70.0) is followed by 0.
+        int ciNumber = previous != null && previous.Date == v.Date && previous.BranchName == v.BranchName
+                        ? Math.Max( previous.CINumber + 1, 0 )
+                        : 0;
+        return v.SetCINumber( ciNumber );
+    }
+
+    // The version of the current local profile file, null when there is none or it can't be read.
+    static TimeVersion? ReadLocalProfileVersion( IActivityMonitor monitor, NormalizedPath path )
+    {
+        if( !File.Exists( path ) ) return null;
+        try
+        {
+            return PublishedProfile.Parse( File.ReadAllBytes( path ) ).Version;
+        }
+        catch( Exception ex )
+        {
+            monitor.Info( $"The previous local profile '{path}' can't be read: the new one starts a new sequence of versions.", ex );
+            return null;
+        }
     }
 
     // The local profile describes the World as it is built on this machine: it is written after every successful
@@ -608,7 +634,7 @@ public sealed class PublishPlugin : PrimaryPluginBase
             var profile = PublishedProfileBuilder.BuildLocalProfile( monitor,
                                                                      roadmap,
                                                                      World,
-                                                                     CreateLocalProfileVersion( branch, e.BuildDate ),
+                                                                     CreateLocalProfileVersion( branch, e.BuildDate, ReadLocalProfileVersion( monitor, path ) ),
                                                                      feeds,
                                                                      _versionTag.TombstoneDetector,
                                                                      previouslyRetired );
