@@ -34,12 +34,12 @@ public sealed partial class StackRepository : IDisposable
     /// <summary>
     /// Public stack folder name.
     /// </summary>
-    public const string PublicStackName = ".PublicStack";
+    public const string PublicStackName = CK.Packaging.Abstractions.StackLayout.PublicStackFolderName;
 
     /// <summary>
     /// Private stack folder name.
     /// </summary>
-    public const string PrivateStackName = ".PrivateStack";
+    public const string PrivateStackName = CK.Packaging.Abstractions.StackLayout.PrivateStackFolderName;
 
     /// <summary>
     /// Prefix for duplicated stack.
@@ -140,7 +140,7 @@ public sealed partial class StackRepository : IDisposable
     /// Gets the git ignored ".PrivateStack/$Local" or ".PublicStack/$Local" folder. 
     /// </summary>
     public NormalizedPath LocalFolderPath => _localFolderPath.IsEmptyPath
-                                                ? (_localFolderPath = _git.WorkingFolder.AppendPart( "$Local" ))
+                                                ? (_localFolderPath = _git.WorkingFolder.AppendPart( CK.Packaging.Abstractions.StackLayout.LocalFolderName ))
                                                 : _localFolderPath;
 
     /// <summary>
@@ -1496,7 +1496,7 @@ public sealed partial class StackRepository : IDisposable
 
     static void SetupNewLocalDirectory( NormalizedPath gitPath )
     {
-        var localDir = gitPath.AppendPart( "$Local" );
+        var localDir = gitPath.AppendPart( CK.Packaging.Abstractions.StackLayout.LocalFolderName );
         if( !Directory.Exists( localDir ) )
         {
             Directory.CreateDirectory( localDir );
