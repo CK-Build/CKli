@@ -228,14 +228,65 @@ sealed class PublishedProfileBuilder
                                                   IEnumerable<PackageInstance> previouslyRetired )
     {
         using var g = monitor.OpenTrace( "Building the published profile." );
-        var produced = new ProducedPackages();
+        return BuildProfile( monitor, roadmap, world, profileVersion, feeds, tombstoneDetector, previouslyRetired, isLocal: false );
+    }
+
+    /// <summary>
+    /// Builds the local profile of a built roadmap: the World as it is built on this machine, written in the
+    /// "$Local" folder of the World (see <see cref="StackLayout.GetLocalProfilePath"/>) for the tools that read
+    /// the profiles (the CK configurator). It is never published.
+    /// <para>
+    /// It is built like a <see cref="BuildFinalProfile">published profile</see>, from the whole roadmap (every
+    /// solution of the World): a built solution brings its build result, the other ones their last build (on the
+    /// branch or on a parent one). A solution that must build but was not built (out of a "--focus") brings its
+    /// last build too. A last build that is a "+fake" or a "+deprecated" version brings nothing.
+    /// </para>
+    /// <para>
+    /// Unlike a publication, nothing is gated: a repository built against another version of a package than the one
+    /// the profile carries (a consumer out of a "--focus"), or two versions of an external package, are discrepancies
+    /// that a local build can hold. The profile carries the produced versions (the greatest external one) and the
+    /// discrepancies are logged in one warning.
+    /// </para>
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="roadmap">The built roadmap.</param>
+    /// <param name="world">The World.</param>
+    /// <param name="profileVersion">The version of the local profile (see <see cref="PublishPlugin.CreateLocalProfileVersion"/>).</param>
+    /// <param name="feeds">The local feed first, then the World's feeds.</param>
+    /// <param name="tombstoneDetector">The detector of the tombstones.</param>
+    /// <param name="previouslyRetired">The packages retired by the publications of the branch and of its parents.</param>
+    /// <returns>The profile or null on error (logged).</returns>
+    internal static PublishedProfile? BuildLocalProfile( IActivityMonitor monitor,
+                                                         Roadmap roadmap,
+                                                         World world,
+                                                         TimeVersion profileVersion,
+                                                         ImmutableArray<PublishedFeed> feeds,
+                                                         ITombstoneDetector? tombstoneDetector,
+                                                         IEnumerable<PackageInstance> previouslyRetired )
+    {
+        using var g = monitor.OpenTrace( "Building the local profile." );
+        return BuildProfile( monitor, roadmap, world, profileVersion, feeds, tombstoneDetector, previouslyRetired, isLocal: true );
+    }
+
+    static PublishedProfile? BuildProfile( IActivityMonitor monitor,
+                                           Roadmap roadmap,
+                                           World world,
+                                           TimeVersion profileVersion,
+                                           ImmutableArray<PublishedFeed> feeds,
+                                           ITombstoneDetector? tombstoneDetector,
+                                           IEnumerable<PackageInstance> previouslyRetired,
+                                           bool isLocal )
+    {
+        // A local profile collects its discrepancies instead of failing on them.
+        var discrepancies = isLocal ? new List<string>() : null;
+        var produced = new ProducedPackages( discrepancies );
         var tombstones = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 
         // The produced packages: every package identifier each solution produces, in that solution's version.
         // The tombstones are read from the projects of the commit that produces them.
         foreach( var s in roadmap.OrderedSolutions )
         {
-            if( !TryGetFinalContent( s, out var version, out var content ) ) continue;
+            if( !TryGetFinalContent( s, isLocal, out var version, out var content ) ) continue;
             foreach( var packageId in content.Produced )
             {
                 produced.Add( monitor, s.Repo, packageId, version, $"produced by '{s.Repo.DisplayPath}'" );
@@ -249,7 +300,7 @@ sealed class PublishedProfileBuilder
         // Such a package belongs to the repository that PRODUCES it, not to the one that consumes it.
         foreach( var s in roadmap.OrderedSolutions )
         {
-            if( !TryGetFinalContent( s, out _, out var content ) ) continue;
+            if( !TryGetFinalContent( s, isLocal, out _, out var content ) ) continue;
             foreach( var c in content.Consumed )
             {
                 if( !roadmap.Graph.ProducedPackages.TryGetValue( c.PackageId, out var producerSolution ) ) continue;
@@ -262,10 +313,10 @@ sealed class PublishedProfileBuilder
         // a project as packable once something in the stack references it, so it under approximates what a
         // solution produces, and a stale reference in a frozen BuildContentInfo.Consumed would then make a
         // produced identifier look external - which the PublishedProfile constructor rejects.
-        var direct = new DirectDependencies();
+        var direct = new DirectDependencies( discrepancies );
         foreach( var s in roadmap.OrderedSolutions )
         {
-            if( !TryGetFinalContent( s, out _, out var content ) ) continue;
+            if( !TryGetFinalContent( s, isLocal, out _, out var content ) ) continue;
             foreach( var c in content.Consumed )
             {
                 if( produced.Contains( c.PackageId ) ) continue;
@@ -277,7 +328,7 @@ sealed class PublishedProfileBuilder
         var transitive = new TransitiveDependencyUnion();
         foreach( var s in roadmap.OrderedSolutions )
         {
-            if( !TryGetFinalContent( s, out _, out var content ) ) continue;
+            if( !TryGetFinalContent( s, isLocal, out _, out var content ) ) continue;
             // A repository that produces nothing has no Repository entry in the profile, so a resolution
             // could not name it: it contributes nothing at all.
             if( !produced.IsProducer( s.Repo ) ) continue;
@@ -302,16 +353,26 @@ sealed class PublishedProfileBuilder
                             ? []
                             : GetUpstreams( monitor, roadmap, world, directDependencies.Value, transitiveDependencies );
         var retired = GetRetired( monitor, produced, tombstones, previouslyRetired );
+        if( discrepancies is { Count: > 0 } )
+        {
+            monitor.Warn( $"""
+                The local profile '{profileVersion}' holds {discrepancies.Count} discrepancy(ies): repositories built against other versions than the ones it carries (their next build aligns them).
+                {discrepancies.Concatenate( Environment.NewLine )}
+                """ );
+        }
         return produced.Build( monitor, world, profileVersion, directDependencies, transitiveDependencies, feeds, upstreams, tombstones, retired );
 
+        // A solution that must build and has a build result is built. Otherwise its last build is used: a publication
+        // only gets here for a solution that doesn't need to build (it has built everything), a local profile also for
+        // a solution that was not built (out of a "--focus").
         static Commit? GetFinalCommit( Roadmap.BuildSolution s )
         {
-            return s.MustBuild
-                    ? s.BuildInfo.BuildResult?.VersionTag.PeeledTarget as Commit
+            return s.MustBuild && s.BuildInfo.BuildResult != null
+                    ? s.BuildInfo.BuildResult.VersionTag.PeeledTarget as Commit
                     : s.LastBuild.TagCommit.Commit;
         }
 
-        static bool TryGetFinalContent( Roadmap.BuildSolution s, out SVersion version, out BuildContentInfo content )
+        static bool TryGetFinalContent( Roadmap.BuildSolution s, bool isLocal, out SVersion version, out BuildContentInfo content )
         {
             if( s.MustBuild )
             {
@@ -322,7 +383,9 @@ sealed class PublishedProfileBuilder
                     return true;
                 }
             }
-            else if( s.LastBuild.TagCommit.BuildContentInfo != null )
+            // A "+fake" or a "+deprecated" last build has no packages to name (VersionMustBuild).
+            if( (!s.MustBuild || (isLocal && !s.LastBuild.VersionMustBuild))
+                && s.LastBuild.TagCommit.BuildContentInfo != null )
             {
                 (version, content) = (s.LastBuild.Version, s.LastBuild.TagCommit.BuildContentInfo);
                 return true;
@@ -588,19 +651,24 @@ sealed class PublishedProfileBuilder
     sealed class ProducedPackages
     {
         readonly Dictionary<string, Entry> _packages;
+        readonly List<string>? _discrepancies;
         int _conflictCount;
 
         // The Reason only exists for the conflict message: it says where the version comes from.
         readonly record struct Entry( Repo Producer, SVersion Version, string Reason );
 
-        public ProducedPackages()
+        /// <param name="discrepancies">
+        /// Null for a publication. For a local profile, collects the conflicts: they are not errors.
+        /// </param>
+        public ProducedPackages( List<string>? discrepancies )
         {
             _packages = new Dictionary<string, Entry>( StringComparer.OrdinalIgnoreCase );
+            _discrepancies = discrepancies;
         }
 
         /// <summary>
         /// Adds a version for a package identifier. The first one registered is the produced one; a different one is
-        /// a conflict: it is logged and <see cref="Build"/> will fail.
+        /// a conflict: it is logged and <see cref="Build"/> will fail (a local profile collects it, the first one wins).
         /// </summary>
         /// <param name="monitor">The monitor to use.</param>
         /// <param name="producer">The repository that produces the package.</param>
@@ -613,8 +681,16 @@ sealed class PublishedProfileBuilder
             {
                 if( already.Version != version )
                 {
-                    ++_conflictCount;
-                    monitor.Error( $"'{packageId}' is produced in '{already.Version}' ({already.Reason}) and in '{version}' ({reason})." );
+                    var conflict = $"'{packageId}' is produced in '{already.Version}' ({already.Reason}) and in '{version}' ({reason}).";
+                    if( _discrepancies != null )
+                    {
+                        _discrepancies.Add( conflict );
+                    }
+                    else
+                    {
+                        ++_conflictCount;
+                        monitor.Error( conflict );
+                    }
                 }
                 return;
             }
@@ -785,19 +861,25 @@ sealed class PublishedProfileBuilder
     sealed class DirectDependencies
     {
         readonly Dictionary<string, Entry> _packages;
+        readonly List<string>? _discrepancies;
         int _conflictCount;
 
         // The Consumer only exists for the conflict message: it says which repository requires the version.
         readonly record struct Entry( Repo Consumer, PackageInstance Package );
 
-        public DirectDependencies()
+        /// <param name="discrepancies">
+        /// Null for a publication. For a local profile, collects the conflicts: they are not errors.
+        /// </param>
+        public DirectDependencies( List<string>? discrepancies )
         {
             _packages = new Dictionary<string, Entry>( StringComparer.OrdinalIgnoreCase );
+            _discrepancies = discrepancies;
         }
 
         /// <summary>
         /// Adds a package consumed by a repository. The first version registered is the carried one; a different
-        /// one is a conflict: it is logged and <see cref="Build"/> will fail.
+        /// one is a conflict: it is logged and <see cref="Build"/> will fail. A local profile collects it and
+        /// carries the greatest version (NuGet's highest-wins).
         /// </summary>
         /// <param name="monitor">The monitor to use.</param>
         /// <param name="consumer">The repository that consumes the package.</param>
@@ -808,6 +890,16 @@ sealed class PublishedProfileBuilder
             {
                 if( already.Package.Version != package.Version )
                 {
+                    if( _discrepancies != null )
+                    {
+                        _discrepancies.Add( $"External package '{package.PackageId}' is consumed by '{already.Consumer.DisplayPath}' "
+                                            + $"in '{already.Package.Version}' and by '{consumer.DisplayPath}' in '{package.Version}'." );
+                        if( package.Version > already.Package.Version )
+                        {
+                            _packages[package.PackageId] = new Entry( consumer, package );
+                        }
+                        return;
+                    }
                     ++_conflictCount;
                     monitor.Error( $"External package '{package.PackageId}' is consumed by "
                                    + $"'{already.Consumer.DisplayPath}' in '{already.Package.Version}' and by "

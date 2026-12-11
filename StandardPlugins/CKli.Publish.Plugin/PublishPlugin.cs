@@ -548,8 +548,93 @@ public sealed class PublishPlugin : PrimaryPluginBase
         }
     }
 
+    /// <summary>
+    /// Gets the local profile file of the World: "$Local/LocalProfile.json" for the default World,
+    /// "$Local/@{LTS}/LocalProfile.json" for a Long Term Support one (see <see cref="StackLayout.GetLocalProfilePath"/>).
+    /// <para>
+    /// It is written after every successful build (see <see cref="WriteLocalProfile"/>) and never published.
+    /// </para>
+    /// </summary>
+    public NormalizedPath LocalProfilePath => World.Name.LocalDataFolder.AppendPart( StackLayout.LocalProfileFileName );
+
+    /// <summary>
+    /// Gets the version of the local profile of a build: the build date and an exploratory branch name that marks
+    /// it, "local" for the root branch, "{branch}-local" for the other ones
+    /// ("2026.12.11-0.local", "2026.12.11-0.alpha-local", "2026.12.11-0.uc-local" for "explo/uc").
+    /// <para>
+    /// A local profile is never in a Published folder: this only tells it apart from the published ones
+    /// when they are side by side (a cache of the profiles by version).
+    /// </para>
+    /// </summary>
+    /// <param name="branch">The built branch.</param>
+    /// <param name="buildDate">The build date (UTC).</param>
+    /// <returns>The local profile version.</returns>
+    public static TimeVersion CreateLocalProfileVersion( BranchName branch, DateTime buildDate )
+    {
+        // The VersionBranchName is "" for the root branch, "alpha".."zulu" or "explo/{name}".
+        var name = branch.VersionKind switch
+        {
+            CSVersionKind.Stable => "local",
+            CSVersionKind.Exploratory => $"{branch.ExploratoryName}-local",
+            _ => $"{branch.VersionBranchName}-local"
+        };
+        return TimeVersion.Create( DateOnly.FromDateTime( buildDate ) ).SetExploratoryName( name );
+    }
+
+    // The local profile describes the World as it is built on this machine: it is written after every successful
+    // build (CI or regular, a "--focus" one included), before a publication (that may fail). A failed build doesn't
+    // raise the RoadmapBuild event: the file is left as it is. Writing it is never an error: the build succeeded.
+    void WriteLocalProfile( IActivityMonitor monitor, RoadmapBuildEventArgs e )
+    {
+        var roadmap = e.Roadmap;
+        Throw.DebugAssert( !roadmap.DryRun );
+        var path = LocalProfilePath;
+        try
+        {
+            if( !_artifactHandler.GetConfiguredNuGetFeeds( monitor, out var configuredFeeds ) )
+            {
+                monitor.Warn( $"Unable to read the NuGet feeds: the local profile '{path}' is not updated." );
+                return;
+            }
+            // The local feed first: what has been built and not yet published. The World's feeds have the rest.
+            var feeds = PackageSender.ToPublishedFeeds( configuredFeeds )
+                                     .Insert( 0, new PublishedFeed( StackLayout.LocalFolderName, _artifactHandler.LocalNuGetPath.Path ) );
+            var branch = roadmap.Graph.BranchName;
+            // A World that never published has no Published folder (and nothing retired): a build doesn't create it.
+            var previouslyRetired = _publishedFolder != null
+                                    || Directory.Exists( World.Name.SharedDataFolder.AppendPart( StackLayout.PublishedFolderName ) )
+                                        ? GetPreviouslyRetired( PublishedFolder, branch )
+                                        : [];
+            var profile = PublishedProfileBuilder.BuildLocalProfile( monitor,
+                                                                     roadmap,
+                                                                     World,
+                                                                     CreateLocalProfileVersion( branch, e.BuildDate ),
+                                                                     feeds,
+                                                                     _versionTag.TombstoneDetector,
+                                                                     previouslyRetired );
+            if( profile == null )
+            {
+                monitor.Warn( $"Unable to build the local profile: '{path}' is not updated." );
+                return;
+            }
+            // Replaced atomically: a reader never sees a partial file.
+            var temp = path + ".tmp";
+            File.WriteAllBytes( temp, profile.ToUtf8Bytes() );
+            File.Move( temp, path, overwrite: true );
+            monitor.Info( $"Local profile '{profile}' written to '{path}': {profile.ProducedPackages.Count} produced package(s) from {profile.Repositories.Length} repository(ies)." );
+        }
+        catch( Exception ex )
+        {
+            monitor.Warn( $"While writing the local profile '{path}'.", ex );
+        }
+    }
+
     async Task OnRoadmapBuildAsync( IActivityMonitor monitor, RoadmapBuildEventArgs e, CancellationToken cancellation )
     {
+        if( !e.Roadmap.DryRun )
+        {
+            WriteLocalProfile( monitor, e );
+        }
         if( e.ShouldPublish )
         {
             var roadmap = e.Roadmap;

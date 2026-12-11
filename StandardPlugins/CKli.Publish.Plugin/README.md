@@ -80,7 +80,10 @@ before. An open gate displays nothing here: its verdict is displayed once, by `O
 
 #### `OnRoadmapBuildAsync` — regular `publish` / `*publish`
 
-When `e.ShouldPublish` is true, and the roadmap's `PublishableStatus` is strictly between
+First, for every real build (not a `--dry-run`), published or not, it writes the
+[local profile](#the-local-profile) of the World.
+
+Then, when `e.ShouldPublish` is true, and the roadmap's `PublishableStatus` is strictly between
 `AlreadyPublished` and `BuildingPending` (i.e. there is something publishable and nothing is
 blocking it):
 
@@ -464,6 +467,37 @@ it is newer than every non-CI publication of that branch**. A consumer that want
 the CI profile it finds in the index at face value, with no "is it superseded" arithmetic. Note that
 pruning never removes the maximum version, which is what keeps the shared `Patch` counter above
 (a freed number is never reused) derivable from the folder itself.
+
+### The local profile
+
+Between two publications, the repositories of a World reference CI or `local/` versions that no published profile
+carries. A tool that works on a solution against a profile (the CK configurator, which matches the versions a solution
+references with the profiles of its World) needs one that carries them: the local profile is the World as it is built
+on this machine.
+
+- **Where:** `PublishPlugin.LocalProfilePath`, the `StackLayout.GetLocalProfilePath` contract of
+  `CK.Packaging.Abstractions`: `$Local/LocalProfile.json`, `$Local/@{LTS}/LocalProfile.json` for a Long Term Support
+  World. `$Local` is git ignored: the file is never pushed, never in a `Published` folder nor in an index.
+- **When:** after every successful build, CI or regular, published or not (before the publication, which may fail),
+  including a `--focus` build that stopped after its focus (the `RoadmapBuild` event is raised for it). A failed build
+  doesn't raise the event: the file is left as it is. It is replaced atomically (a temporary file, then a move). Being
+  unable to write it is a warning: the build succeeded.
+- **What:** a regular `PublishedProfile`, built by `PublishedProfileBuilder.BuildLocalProfile` from the whole roadmap,
+  every solution of the World: a built solution brings its build result, the other ones their last build on the branch
+  (or on a parent one), so the file describes the whole World and not only what the last build built. A solution out
+  of a `--focus` brings its last build too; a `+fake` or `+deprecated` last build brings nothing. Its tombstones and
+  retired packages are computed as for a publication, its `Upstreams` are the checked ones of the roadmap (none for a
+  CI build, which checks no upstream).
+- **Its feeds:** the local feed first (named `$Local`, the absolute path of `$Local/NuGet`: the packages built and
+  not yet published), then the World's feeds (for the released ones).
+- **Its version:** the build date and an exploratory branch name that marks it: `local` for the root branch,
+  `{branch}-local` for the other ones (`2026.12.11-0.local`, `2026.12.11-0.alpha-local`, `2026.12.11-0.uc-local`
+  for `explo/uc`; see `PublishPlugin.CreateLocalProfileVersion`). It only tells it apart from the published profiles
+  when they are side by side.
+- **Not gated:** a local build may hold discrepancies (a repository out of a `--focus` built against a previous version
+  of a package that has been rebuilt since, two versions of an external package). The profile carries the produced
+  versions (the greatest external one) and one warning lists the discrepancies. A reader matches the produced versions:
+  it doesn't need the coherent closure that a publication guarantees.
 
 ### `PublishedFolder` — where the profiles live
 

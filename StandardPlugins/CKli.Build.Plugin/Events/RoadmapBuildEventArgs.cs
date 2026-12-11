@@ -6,7 +6,8 @@ namespace CKli.Build.Plugin;
 
 /// <summary>
 /// Event raised by <see cref="BuildPlugin"/> when a <see cref="Roadmap"/> has been successfully
-/// built (or <see cref="Roadmap.DryRun"/> is true).
+/// built (or <see cref="Roadmap.DryRun"/> is true). A "--focus" build that stopped after its focus
+/// (<see cref="Roadmap.IsStoppedAfterFocus"/>) raises it too: see <see cref="BuildPlugin.OnRoadmapBuild"/>.
 /// </summary>
 public sealed class RoadmapBuildEventArgs : BuildBaseEventArgs
 {

@@ -152,6 +152,11 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
     /// <para>
     /// Note that <see cref="Roadmap.SolutionBuildCount"/> can be 0 (everything was already built and locally available).
     /// </para>
+    /// <para>
+    /// A "--focus" build raises it when it stops after the successful builds of the pivots and their upstreams
+    /// (<see cref="Roadmap.IsStoppedAfterFocus"/>): the other solutions that must build have not been built (their
+    /// <see cref="Roadmap.BuildInfo.BuildResult"/> is null). Such a roadmap is never published.
+    /// </para>
     /// </summary>
     public PerfectEvent<RoadmapBuildEventArgs> OnRoadmapBuild => _onRoadmapBuild.PerfectEvent;
 
@@ -679,12 +684,10 @@ public sealed partial class BuildPlugin : PrimaryPluginBase
                 return false;
             }
         }
-        if( results == null )
-        {
-            // A "--focus" build that stopped after the successful builds of the pivots and their upstreams
-            // succeeded: the roadmap is not complete, the RoadmapBuild event is not raised.
-            return true;
-        }
+        // A "--focus" build that stopped after the successful builds of the pivots and their upstreams (results is
+        // null) succeeded: the roadmap is not complete but the RoadmapBuild event is raised (the local profile
+        // describes what has been built). A focused build never publishes.
+        Throw.DebugAssert( results != null || !roadmap.MustPublish );
         return await RaiseRoadmapBuildEvent( monitor, context, roadmap, vMaxDoP, runTest ).ConfigureAwait( false );
     }
 

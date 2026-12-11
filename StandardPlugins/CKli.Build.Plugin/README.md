@@ -214,8 +214,10 @@ the same time. Neither existing command fits it:
 4. **Stop after the focus.** Once the pivots and their upstreams are all built, the run stops as if it had failed: the
    builds held by the barrier (the consumers) never start, and the screen says *"Stopped after the focused builds
    ('--focus'): k of N builds were not started. Use '--continue' to build them."* The command nevertheless succeeds
-   (`Roadmap.IsStoppedAfterFocus`), but the roadmap is not complete: the `RoadmapBuild` event is not raised and the
-   `"building/"` tags are not promoted - the next run completes them, exactly as after a failure. When nothing is to
+   (`Roadmap.IsStoppedAfterFocus`), but the roadmap is not complete: the `"building/"` tags are not promoted - the
+   next run completes them, exactly as after a failure. The `RoadmapBuild` event is raised all the same, with the
+   solutions left out of the focus unbuilt (their `BuildResult` is null): the Publish plugin writes the
+   [local profile](../CKli.Publish.Plugin/README.md#the-local-profile) of what has been built. When nothing is to
    be built in focus, nothing starts. The `--dry-run` roadmap says how many builds the focus stops before.
    **`--continue`** lifts this stop: the consumers are built once the focused builds have succeeded (the first failure
    still stops the run). It is refused without `--focus`.
