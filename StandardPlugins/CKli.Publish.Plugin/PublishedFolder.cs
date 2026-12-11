@@ -545,7 +545,8 @@ public sealed partial class PublishedFolder
     //
     // The feeds are NOT carried over: the successor's are the World's current ones, where the fixed packages
     // have just been pushed. The upstreams ARE carried over: a fix rebuilds produced packages, it doesn't change
-    // what the World is aligned on.
+    // what the World is aligned on. So are the tombstones and the retired packages (a fixed tombstone keeps being
+    // one, its retired entry moves to its new version).
     PublishedProfile? CreateSupersedingProfile( PublishedProfile origin,
                                                 IReadOnlyDictionary<PackageInstance, SVersion> fixedPackages,
                                                 ImmutableArray<PublishedFeed> feeds )
@@ -578,7 +579,11 @@ public sealed partial class PublishedFolder
                                         origin.DirectDependencies,
                                         CarryTransitiveDependencies( origin, fixedPackages ),
                                         feeds: feeds,
-                                        upstreams: origin.Upstreams );
+                                        upstreams: origin.Upstreams,
+                                        tombstones: origin.Tombstones,
+                                        retired: [.. origin.Retired.Select( r => fixedPackages.TryGetValue( r, out var v )
+                                                                                    ? new PackageInstance( r.PackageId, v )
+                                                                                    : r )] );
     }
 
     // Re-anchors the ambiguities that name a fixed produced package and drops the ones the fix resolved.

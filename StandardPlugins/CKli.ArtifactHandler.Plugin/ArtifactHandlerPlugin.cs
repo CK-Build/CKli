@@ -39,7 +39,7 @@ public sealed class ArtifactHandlerPlugin : PrimaryRepoPlugin<RepoArtifactInfo>
     public ArtifactHandlerPlugin( PrimaryPluginContext context, BranchModelPlugin branchModel )
         : base( context )
     {
-        _localNuGetPath = World.Name.LocalDataFolder.AppendPart( "NuGet" );
+        _localNuGetPath = World.Name.LocalDataFolder.AppendPart( CK.Packaging.Abstractions.StackLayout.LocalNuGetFolderName );
         _localAssetsPath = World.Name.LocalDataFolder.AppendPart( DeployAssetsName );
         Directory.CreateDirectory( _localNuGetPath );
         Directory.CreateDirectory( _localAssetsPath );

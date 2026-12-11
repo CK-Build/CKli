@@ -2,6 +2,7 @@ using CK.Core;
 using CKli.Core;
 using CKli.ShallowSolution.Plugin;
 using CKli.VersionTag.Plugin;
+using LibGit2Sharp;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -59,7 +60,7 @@ public sealed partial class HotZonePlugin
             var produced = tc.BuildContentInfo?.Produced ?? [];
             var alive = produced.Where( id => !(tc.DeprecatedInfo?.IsDead( id ) ?? false) ).ToList();
             if( alive.Count == 0 ) continue;
-            var tombstones = GetTombstones( monitor, tc, alive );
+            var tombstones = GetTombstones( monitor, tc.Repo, tc.Commit, alive );
             // The release of a "+fake" base is published under its "--ci.0" name.
             result.Add( new AliveVersion( tc.IsFakeVersion ? tc.CI0Version! : tc.Version,
                                           alive.Select( id => new AlivePackage( id,
@@ -73,21 +74,23 @@ public sealed partial class HotZonePlugin
     /// <inheritdoc />
     public bool IsTombstone( IActivityMonitor monitor, TagCommit release, string packageId )
     {
-        return GetTombstones( monitor, release, [packageId] ).Count > 0;
+        return GetTombstones( monitor, release.Repo, release.Commit, [packageId] ).Count > 0;
     }
 
-    // The packages of a release that are tombstones. A tombstone is a project of the ".slnx" solution: a release
-    // without it has none. When the solution can't be read, there is no tombstone (an error is logged).
-    HashSet<string> GetTombstones( IActivityMonitor monitor, TagCommit tc, IEnumerable<string> packages )
+    /// <inheritdoc />
+    /// <remarks>
+    /// A tombstone is a project of the ".slnx" solution: a commit without it has none. When the solution can't be
+    /// read, there is no tombstone (an error is logged).
+    /// </remarks>
+    public IReadOnlySet<string> GetTombstones( IActivityMonitor monitor, Repo repo, Commit commit, IEnumerable<string> packages )
     {
-        var repo = tc.Repo;
         var result = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-        var files = _shallowSolution.GetFiles( tc.Commit, useWorkingFolder: false );
+        var files = _shallowSolution.GetFiles( commit, useWorkingFolder: false );
         if( files.GetFileInfo( new NormalizedPath( $"{repo.DisplayPath.LastPart}.slnx" ) ) == null )
         {
             return result;
         }
-        var projects = _shallowSolution.GetRequiredContent( monitor, repo, tc.Commit, useWorkingFolder: false )?.Projects.ToList();
+        var projects = _shallowSolution.GetRequiredContent( monitor, repo, commit, useWorkingFolder: false )?.Projects.ToList();
         if( projects == null )
         {
             return result;

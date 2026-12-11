@@ -94,10 +94,14 @@ sealed class PublishRoadmap
     /// </param>
     /// <param name="maxDop">The maximal number of repositories published concurrently.</param>
     /// <param name="feeds">The feeds the packages are pushed to: the profile records them.</param>
+    /// <param name="tombstoneDetector">The detector of the tombstones.</param>
+    /// <param name="previouslyRetired">The packages retired by the previous publications that this one follows.</param>
     internal async Task<bool> PublishAsync( IActivityMonitor monitor,
                                             World world,
                                             TimeVersion profileVersion,
                                             ImmutableArray<PublishedFeed> feeds,
+                                            ITombstoneDetector? tombstoneDetector,
+                                            IEnumerable<PackageInstance> previouslyRetired,
                                             RoadmapPublisher publisher,
                                             IndirectPublisher indirectPublisher,
                                             GitRepository.DistributedLock.Lease? lease,
@@ -107,7 +111,7 @@ sealed class PublishRoadmap
         Throw.DebugAssert( CanPublish );
         // The builds are done: the real content is now available, so the profile this publication carries can be
         // built. Nothing is pushed if it has any conflict.
-        _finalProfile = _gate.BuildFinalProfile( monitor, _roadmap, world, profileVersion, feeds );
+        _finalProfile = _gate.BuildFinalProfile( monitor, _roadmap, world, profileVersion, feeds, tombstoneDetector, previouslyRetired );
         if( _finalProfile == null )
         {
             return false;

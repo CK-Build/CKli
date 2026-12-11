@@ -1,4 +1,7 @@
 using CK.Core;
+using CKli.Core;
+using LibGit2Sharp;
+using System.Collections.Generic;
 
 namespace CKli.VersionTag.Plugin;
 
@@ -20,4 +23,14 @@ public interface ITombstoneDetector
     /// <param name="packageId">The package identifier.</param>
     /// <returns>True if the package is a tombstone.</returns>
     bool IsTombstone( IActivityMonitor monitor, TagCommit release, string packageId );
+
+    /// <summary>
+    /// Gets the packages produced by a commit of a repository that are tombstones.
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="repo">The repository.</param>
+    /// <param name="commit">The commit that produces the packages.</param>
+    /// <param name="packageIds">The produced package identifiers.</param>
+    /// <returns>The tombstones among the <paramref name="packageIds"/> (case insensitive).</returns>
+    IReadOnlySet<string> GetTombstones( IActivityMonitor monitor, Repo repo, Commit commit, IEnumerable<string> packageIds );
 }

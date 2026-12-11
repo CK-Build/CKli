@@ -82,7 +82,7 @@ public sealed class PublishPlugin : PrimaryPluginBase
         {
             foreach( var worldName in stack.WorldNames )
             {
-                var folderPath = worldName.SharedDataFolder.AppendPart( "Published" );
+                var folderPath = worldName.SharedDataFolder.AppendPart( StackLayout.PublishedFolderName );
                 if( Directory.Exists( folderPath )
                     && mergedPaths.Any( p => stack.StackWorkingFolder.Combine( p ).StartsWith( folderPath ) ) )
                 {
@@ -167,7 +167,7 @@ public sealed class PublishPlugin : PrimaryPluginBase
 
     // The LTS Worlds that publish: the ones that have a Published folder (a World that never published has nothing to read).
     IEnumerable<string> GetPublishingLTSWorlds() => World.StackRepository.WorldNames
-                                                        .Where( n => !n.IsDefaultWorld && Directory.Exists( n.SharedDataFolder.AppendPart( "Published" ) ) )
+                                                        .Where( n => !n.IsDefaultWorld && Directory.Exists( n.SharedDataFolder.AppendPart( StackLayout.PublishedFolderName ) ) )
                                                         .Select( n => n.LTSName! );
 
     // The Published folder is bound to the World: what the default World has published so far now belongs to the new
@@ -178,7 +178,7 @@ public sealed class PublishPlugin : PrimaryPluginBase
     void LTSCreated( IActivityMonitor monitor, CreateLTSEventArgs e )
     {
         var source = PublishedFolder.RootPath;
-        var target = e.LTSWorldName.SharedDataFolder.AppendPart( "Published" );
+        var target = e.LTSWorldName.SharedDataFolder.AppendPart( StackLayout.PublishedFolderName );
         var newLTSName = e.LTSWorldName.LTSName!;
         e.AddCreationStep( m =>
         {
@@ -322,7 +322,27 @@ public sealed class PublishPlugin : PrimaryPluginBase
     /// ("{SharedDataFolder}/{World}-Plugins") and the CommonFiles folder ("{SharedDataFolder}/Common").
     /// </para>
     /// </summary>
-    public PublishedFolder PublishedFolder => _publishedFolder ??= new PublishedFolder( World.Name.SharedDataFolder.AppendPart( "Published" ), createIfMissing: true )
+    // The packages retired by the publications that a new one on the branch follows: the latest profile of the branch
+    // and the latest one of each of its parent branches (a hotter branch carries the packages of its parents). A
+    // package that a publication produces again leaves its Retired set: it is not carried (see PublishedProfileBuilder).
+    static IEnumerable<PackageInstance> GetPreviouslyRetired( PublishedFolder folder, BranchName branch )
+    {
+        var retired = new Dictionary<string, PackageInstance>( StringComparer.OrdinalIgnoreCase );
+        var profiles = folder.Profiles.ToList();
+        for( var b = branch; b != null; b = b.Parent )
+        {
+            var latest = profiles.FirstOrDefault( p => p.Version.BranchName == b.VersionBranchName );
+            if( latest == null ) continue;
+            foreach( var r in latest.Retired )
+            {
+                // The closest branch wins.
+                retired.TryAdd( r.PackageId, r );
+            }
+        }
+        return retired.Values;
+    }
+
+    public PublishedFolder PublishedFolder => _publishedFolder ??= new PublishedFolder( World.Name.SharedDataFolder.AppendPart( StackLayout.PublishedFolderName ), createIfMissing: true )
     {
         LTSWorldsProvider = GetLTSWorldsProvider( World.Name )
     };
@@ -606,6 +626,8 @@ public sealed class PublishPlugin : PrimaryPluginBase
                                                          World,
                                                          profileVersion,
                                                          packageSender.PublishedFeeds,
+                                                         _versionTag.TombstoneDetector,
+                                                         GetPreviouslyRetired( publishedFolder, branch ),
                                                          roadmapPublisher,
                                                          indirectPublisher,
                                                          lease,

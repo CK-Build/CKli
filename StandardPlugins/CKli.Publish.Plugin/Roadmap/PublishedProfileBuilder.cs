@@ -5,6 +5,7 @@ using CKli.BranchModel.Plugin;
 using CKli.Build.Plugin;
 using CKli.Core;
 using CKli.VersionTag.Plugin;
+using Commit = LibGit2Sharp.Commit;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -213,23 +214,35 @@ sealed class PublishedProfileBuilder
     /// <param name="feeds">
     /// The World's feeds (<see cref="PackageSender.PublishedFeeds"/>): the profile records where its packages are.
     /// </param>
+    /// <param name="tombstoneDetector">The detector of the tombstones (see <see cref="VersionTagPlugin.TombstoneDetector"/>).</param>
+    /// <param name="previouslyRetired">
+    /// The packages retired by the previous publications that this one follows (see <see cref="PublishedProfile.Retired"/>).
+    /// </param>
     /// <returns>The profile or null if it has any conflict (logged).</returns>
     internal PublishedProfile? BuildFinalProfile( IActivityMonitor monitor,
                                                   Roadmap roadmap,
                                                   World world,
                                                   TimeVersion profileVersion,
-                                                  ImmutableArray<PublishedFeed> feeds )
+                                                  ImmutableArray<PublishedFeed> feeds,
+                                                  ITombstoneDetector? tombstoneDetector,
+                                                  IEnumerable<PackageInstance> previouslyRetired )
     {
         using var g = monitor.OpenTrace( "Building the published profile." );
         var produced = new ProducedPackages();
+        var tombstones = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 
         // The produced packages: every package identifier each solution produces, in that solution's version.
+        // The tombstones are read from the projects of the commit that produces them.
         foreach( var s in roadmap.OrderedSolutions )
         {
             if( !TryGetFinalContent( s, out var version, out var content ) ) continue;
             foreach( var packageId in content.Produced )
             {
                 produced.Add( monitor, s.Repo, packageId, version, $"produced by '{s.Repo.DisplayPath}'" );
+            }
+            if( tombstoneDetector != null && content.Produced.Length > 0 && GetFinalCommit( s ) is Commit commit )
+            {
+                tombstones.UnionWith( tombstoneDetector.GetTombstones( monitor, s.Repo, commit, content.Produced ) );
             }
         }
         // The requirements: every World package each solution consumes must be carried in the version it consumes.
@@ -288,7 +301,15 @@ sealed class PublishedProfileBuilder
         var upstreams = directDependencies == null || transitiveDependencies == null
                             ? []
                             : GetUpstreams( monitor, roadmap, world, directDependencies.Value, transitiveDependencies );
-        return produced.Build( monitor, world, profileVersion, directDependencies, transitiveDependencies, feeds, upstreams );
+        var retired = GetRetired( monitor, produced, tombstones, previouslyRetired );
+        return produced.Build( monitor, world, profileVersion, directDependencies, transitiveDependencies, feeds, upstreams, tombstones, retired );
+
+        static Commit? GetFinalCommit( Roadmap.BuildSolution s )
+        {
+            return s.MustBuild
+                    ? s.BuildInfo.BuildResult?.VersionTag.PeeledTarget as Commit
+                    : s.LastBuild.TagCommit.Commit;
+        }
 
         static bool TryGetFinalContent( Roadmap.BuildSolution s, out SVersion version, out BuildContentInfo content )
         {
@@ -309,6 +330,31 @@ sealed class PublishedProfileBuilder
             (version, content) = (null!, null!);
             return false;
         }
+    }
+
+    // The retired packages: the previously retired ones, minus the ones that are produced again (a retired package
+    // that is "reborn" is no more retired), plus the tombstones of this publication in their produced version.
+    static ImmutableArray<PackageInstance> GetRetired( IActivityMonitor monitor,
+                                                       ProducedPackages produced,
+                                                       HashSet<string> tombstones,
+                                                       IEnumerable<PackageInstance> previouslyRetired )
+    {
+        var retired = new Dictionary<string, PackageInstance>( StringComparer.OrdinalIgnoreCase );
+        foreach( var p in previouslyRetired )
+        {
+            if( produced.Contains( p.PackageId ) && !tombstones.Contains( p.PackageId ) )
+            {
+                monitor.Info( $"Package '{p.PackageId}' (retired in '{p.Version}') is produced again: it is no more retired." );
+                continue;
+            }
+            retired[p.PackageId] = p;
+        }
+        foreach( var t in tombstones )
+        {
+            produced.TryGetVersion( t, out var v );
+            retired[t] = new PackageInstance( t, v! );
+        }
+        return [.. retired.Values];
     }
 
     static bool CollectRequiredPublications( IActivityMonitor monitor,
@@ -623,6 +669,8 @@ sealed class PublishedProfileBuilder
         /// </param>
         /// <param name="feeds">The World's feeds.</param>
         /// <param name="upstreams">The profiles of the World References the World is aligned on.</param>
+        /// <param name="tombstones">The produced packages that are tombstones.</param>
+        /// <param name="retired">The retired packages.</param>
         /// <returns>The profile or null.</returns>
         public PublishedProfile? Build( IActivityMonitor monitor,
                                         World world,
@@ -630,7 +678,9 @@ sealed class PublishedProfileBuilder
                                         ImmutableArray<PackageInstance>? directDependencies,
                                         TransitiveDependencies? transitiveDependencies,
                                         ImmutableArray<PublishedFeed> feeds,
-                                        ImmutableArray<UpstreamProfile> upstreams )
+                                        ImmutableArray<UpstreamProfile> upstreams,
+                                        IEnumerable<string> tombstones,
+                                        ImmutableArray<PackageInstance> retired )
         {
             if( _conflictCount > 0 )
             {
@@ -654,11 +704,14 @@ sealed class PublishedProfileBuilder
                                                 directDependencies.Value,
                                                 transitiveDependencies,
                                                 feeds: feeds,
-                                                upstreams: upstreams );
+                                                upstreams: upstreams,
+                                                tombstones: [.. tombstones],
+                                                retired: retired );
             monitor.Trace( $"Published profile '{profile}' carries {_packages.Count} produced package(s) from "
                            + $"{repositories.Length} repository(ies), {directDependencies.Value.Length} direct "
                            + $"dependency(ies), {profile.TransitiveDependencies} transitive one(s), "
-                           + $"{profile.Feeds.Length} feed(s) and {profile.Upstreams.Length} upstream(s)." );
+                           + $"{profile.Feeds.Length} feed(s), {profile.Upstreams.Length} upstream(s), "
+                           + $"{profile.Tombstones.Length} tombstone(s) and {profile.Retired.Length} retired package(s)." );
             return profile;
         }
     }
