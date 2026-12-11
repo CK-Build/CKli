@@ -59,6 +59,7 @@ public sealed class PublishPlugin : PrimaryPluginBase
         // Sync: this handler is file IO and git, there is nothing to await. The event is a PerfectEvent,
         // so this choice is ours alone - another listener can take the Async or ParallelAsync slot.
         _versionTag.VersionDeprecated.Sync += OnVersionDeprecated;
+        _versionTag.VersionDeprecationPreview.Sync += OnVersionDeprecated;
         World.Events.StackMerged.Sync += OnStackMerged;
     }
 
@@ -272,6 +273,16 @@ public sealed class PublishPlugin : PrimaryPluginBase
         foreach( var (version, error) in folder.LoadErrors )
         {
             monitor.Warn( $"Unable to read the profile 'v{version}': it may carry a deprecated package.", error );
+        }
+        if( e.IsPreview )
+        {
+            // A dry run: the changes are described, then forgotten.
+            var versions = folder.DirtyVersions.Select( v => $"v{v}" ).ToList();
+            folder.Reload();
+            e.AddPreview( versions.Count == 0
+                            ? "No published profile carries any of the deprecated packages."
+                            : $"{versions.Count} published profile(s) would be {(expired ? "removed" : "deprecated")}: {versions.Concatenate()}." );
+            return;
         }
         if( !folder.IsDirty )
         {

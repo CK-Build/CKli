@@ -30,6 +30,19 @@ public sealed partial class VersionTagPlugin
     /// </summary>
     public PerfectEvent<VersionDeprecatedEventArgs> VersionDeprecated => _versionDeprecated.PerfectEvent;
 
+    readonly PerfectEventSender<VersionDeprecatedEventArgs> _versionDeprecationPreview = new();
+
+    /// <summary>
+    /// Raised by a "--dry-run" deprecation instead of <see cref="VersionDeprecated"/>: nothing has been written.
+    /// A listener changes nothing and describes what it would do with <see cref="VersionDeprecatedEventArgs.AddPreview(string)"/>:
+    /// the closing summary of the dry run displays it (<see cref="VersionDeprecatedEventArgs.IsPreview"/> is true).
+    /// <para>
+    /// This is a distinct event so that a listener of <see cref="VersionDeprecated"/> never mistakes a dry run for
+    /// a real deprecation.
+    /// </para>
+    /// </summary>
+    public PerfectEvent<VersionDeprecatedEventArgs> VersionDeprecationPreview => _versionDeprecationPreview.PerfectEvent;
+
     /// <summary>
     /// Gets or sets the detector of the tombstones: the packages of the <see cref="VersionTagInfo.CurrentStable"/>
     /// that can be deprecated. Without it, no package of the current version can be deprecated.
@@ -410,8 +423,16 @@ public sealed partial class VersionTagPlugin
         }
         if( dryRun )
         {
-            // Nothing has been written: nothing to push, to mirror or to clean.
-            DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed: true, mirrored: true, dryRun: true );
+            // Nothing has been written: nothing to push, to mirror or to clean. The listeners describe what they would do.
+            List<string>? previews = null;
+            if( firstEntry != null )
+            {
+                var e = new VersionDeprecatedEventArgs( monitor, context, World, firstEntry, [.. deprecated], isPreview: true );
+                success &= await _versionDeprecationPreview.SafeRaiseAsync( monitor, e ).ConfigureAwait( false );
+                previews = e.Previews;
+            }
+            var feedPackages = CountFeedPackages( monitor, deprecated, out var feedNames );
+            DisplayDryRunSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, feedPackages, feedNames, previews );
             return success;
         }
         bool pushed = true;
@@ -431,7 +452,7 @@ public sealed partial class VersionTagPlugin
             mirrored = await _versionDeprecated.SafeRaiseAsync( monitor, e ).ConfigureAwait( false );
             success &= mirrored;
         }
-        DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed, mirrored, dryRun: false );
+        DisplayDeprecationSummary( monitor, firstEntry, deprecated, visited.Count - deprecated.Count, success, pushed, mirrored );
         // An immediate deprecation is cleaned now (the profiles have been handled by the event).
         if( success && firstEntry != null && firstEntry.HasExpired )
         {
@@ -452,31 +473,15 @@ public sealed partial class VersionTagPlugin
                                            int stoppedCount,
                                            bool success,
                                            bool pushed,
-                                           bool mirrored,
-                                           bool dryRun )
+                                           bool mirrored )
     {
         if( firstEntry == null )
         {
-            if( !success ) monitor.Warn( ScreenType.ScreenTag, $"Deprecation: nothing {(dryRun ? "would be" : "has been")} deprecated." );
+            if( !success ) monitor.Warn( ScreenType.ScreenTag, "Deprecation: nothing has been deprecated." );
             return;
         }
         var b = new StringBuilder();
         int repoCount = deprecated.Select( d => d.Release.Repo ).Distinct().Count();
-        if( dryRun )
-        {
-            b.Append( $"Dry run: {deprecated.Count} release(s) in {repoCount} repositor{(repoCount > 1 ? "ies" : "y")} would be deprecated" );
-            b.Append( firstEntry.HasExpired
-                        ? ", already expired: their version tags would be removed and their packages deleted from the feeds."
-                        : $", expiring on {firstEntry.Expiration:yyyy-MM-dd}." );
-            if( stoppedCount > 0 )
-            {
-                b.AppendLine().Append( $"  - The propagation would stop at {stoppedCount} release(s) that can't be deprecated (see the warnings above)." );
-            }
-            b.AppendLine().Append( "Nothing has been changed." );
-            if( success ) monitor.Info( ScreenType.ScreenTag, b.ToString() );
-            else monitor.Warn( ScreenType.ScreenTag, b.ToString() );
-            return;
-        }
         b.Append( $"Deprecation: {deprecated.Count} release(s) in {repoCount} repositor{(repoCount > 1 ? "ies" : "y")} deprecated" );
         if( firstEntry.HasExpired )
         {
@@ -486,6 +491,7 @@ public sealed partial class VersionTagPlugin
         {
             b.Append( $", expiring on {firstEntry.Expiration:yyyy-MM-dd}: 'ckli version cleanup' (or a publication) cleans them from then." );
         }
+        AppendReleasesPerRepository( b, deprecated );
         if( stoppedCount > 0 )
         {
             b.AppendLine().Append( $"  - The propagation stopped at {stoppedCount} release(s) that can't be deprecated (see the warnings above)." );
@@ -506,6 +512,81 @@ public sealed partial class VersionTagPlugin
         }
         if( success ) monitor.Info( ScreenType.ScreenTag, b.ToString() );
         else monitor.Warn( ScreenType.ScreenTag, b.ToString() );
+    }
+
+    // The closing summary of a dry run: the releases per repository, the package versions that would leave
+    // the feeds and what the listeners (the published profiles) would do.
+    static void DisplayDryRunSummary( IActivityMonitor monitor,
+                                      DeprecationEntry? firstEntry,
+                                      List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
+                                      int stoppedCount,
+                                      bool success,
+                                      int feedPackages,
+                                      List<string> feedNames,
+                                      List<string>? previews )
+    {
+        if( firstEntry == null )
+        {
+            if( !success ) monitor.Warn( ScreenType.ScreenTag, "Dry run: nothing would be deprecated." );
+            return;
+        }
+        var b = new StringBuilder();
+        var byRepo = deprecated.GroupBy( d => d.Release.Repo ).ToList();
+        b.Append( $"Dry run: {deprecated.Count} release(s) in {byRepo.Count} repositor{(byRepo.Count > 1 ? "ies" : "y")} would be deprecated" );
+        b.Append( firstEntry.HasExpired
+                    ? ", already expired: their version tags would be removed."
+                    : $", expiring on {firstEntry.Expiration:yyyy-MM-dd}." );
+        AppendReleasesPerRepository( b, deprecated );
+        if( stoppedCount > 0 )
+        {
+            b.AppendLine().Append( $"  - The propagation would stop at {stoppedCount} release(s) that can't be deprecated (see the warnings above)." );
+        }
+        b.AppendLine().Append( feedPackages == 0
+                                ? "  - No package version would be removed from the feeds."
+                                : $"  - {feedPackages} package version(s) would be removed from {feedNames.Concatenate()}"
+                                  + (firstEntry.HasExpired ? " now." : $" on expiration ({firstEntry.Expiration:yyyy-MM-dd})." ) );
+        if( previews != null )
+        {
+            foreach( var p in previews ) b.AppendLine().Append( "  - " ).Append( p );
+        }
+        b.AppendLine().Append( "Nothing has been changed." );
+        if( success ) monitor.Info( ScreenType.ScreenTag, b.ToString() );
+        else monitor.Warn( ScreenType.ScreenTag, b.ToString() );
+    }
+
+    // One line per repository: "  Repo/Path: v1.0.0, v1.0.1 (PackageA)".
+    static void AppendReleasesPerRepository( StringBuilder b, List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated )
+    {
+        foreach( var g in deprecated.GroupBy( d => d.Release.Repo ).OrderBy( g => g.Key.DisplayPath.Path, StringComparer.Ordinal ) )
+        {
+            b.AppendLine().Append( $"  {g.Key.DisplayPath}: " )
+             .Append( g.Select( d => d.Packages.IsDefaultOrEmpty ? $"v{d.Release.Version}" : $"v{d.Release.Version} ({d.Packages.Concatenate()})" ).Concatenate() );
+        }
+    }
+
+    // Counts the package versions that the cleanup of the deprecated releases deletes from the feeds (the immutable
+    // feeds keep theirs) and collects the names of these feeds.
+    int CountFeedPackages( IActivityMonitor monitor,
+                           List<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
+                           out List<string> feedNames )
+    {
+        feedNames = new List<string>();
+        if( deprecated.Count == 0 || !_artifactHandlerPlugin.GetConfiguredNuGetFeeds( monitor, out var feeds ) ) return 0;
+        int count = 0;
+        foreach( var (release, packages) in deprecated )
+        {
+            int packageCount = packages.IsDefaultOrEmpty ? release.Content.Produced.Length : packages.Length;
+            var names = GetPublishedNames( release.TagCommit );
+            foreach( var f in feeds )
+            {
+                if( f.IsImmutable ) continue;
+                int n = packageCount * names.Count( v => f.CanPush( v.VersionKind, v.IsCI ) );
+                if( n == 0 ) continue;
+                count += n;
+                if( !feedNames.Contains( f.Name ) ) feedNames.Add( f.Name );
+            }
+        }
+        return count;
     }
 
     static string ToPathText( RepoReleaseInfo r, ImmutableArray<string> packages )
@@ -603,7 +684,8 @@ public sealed partial class VersionTagPlugin
         {
             // Nothing is written: the propagation doesn't read back what it writes (it never visits a release twice).
             var expired = info.HasExpired ? " (expired: its version tags would be removed)" : "";
-            monitor.Info( ScreenType.ScreenTag, $"Would {(isNew ? "create" : "update")} '{name}' in '{repo.DisplayPath}'{expired}." );
+            // The dry run summary groups the releases per repository: this is only logged.
+            monitor.Info( $"Would {(isNew ? "create" : "update")} '{name}' in '{repo.DisplayPath}'{expired}." );
             return true;
         }
         var tag = repo.GitRepository.Repository.Tags.Add( name,
@@ -632,7 +714,7 @@ public sealed partial class VersionTagPlugin
                 names.Add( n );
                 names.Add( 'v' + n );
             }
-            monitor.Info( ScreenType.ScreenTag, $"Deprecation tag expired. Removing '{names.Where( n => n[0] == 'v' ).Concatenate( "', '" )}' tag (from local and remote) in '{repo.DisplayPath}'." );
+            monitor.Info( $"Deprecation tag expired. Removing '{names.Where( n => n[0] == 'v' ).Concatenate( "', '" )}' tag (from local and remote) in '{repo.DisplayPath}'." );
             var localTags = repo.GitRepository.Repository.Tags;
             foreach( var n in names )
             {
@@ -643,7 +725,8 @@ public sealed partial class VersionTagPlugin
             }
             return repo.GitRepository.AddPersistentDeferredPushRefSpecs( monitor, names.Select( n => $":refs/tags/{n}" ).ToArray() );
         }
-        monitor.Info( ScreenType.ScreenTag, $"Version tag '{name}' has been {(isNew ? "created" : "updated")} in '{repo.DisplayPath}'." );
+        // The deprecation summary groups the releases per repository: this is only logged.
+        monitor.Info( $"Version tag '{name}' has been {(isNew ? "created" : "updated")} in '{repo.DisplayPath}'." );
         return true;
     }
 

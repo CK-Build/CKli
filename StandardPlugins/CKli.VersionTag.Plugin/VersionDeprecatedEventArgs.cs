@@ -26,13 +26,37 @@ public sealed class VersionDeprecatedEventArgs : WorldEventArgs
                                          CKliEnv context,
                                          World world,
                                          DeprecationEntry deprecation,
-                                         ImmutableArray<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated )
+                                         ImmutableArray<(RepoReleaseInfo Release, ImmutableArray<string> Packages)> deprecated,
+                                         bool isPreview = false )
         : base( monitor, context, world )
     {
         Throw.DebugAssert( !deprecated.IsDefaultOrEmpty );
         _deprecation = deprecation;
         _deprecated = deprecated;
+        if( isPreview ) _previews = new List<string>();
     }
+
+    readonly List<string>? _previews;
+
+    /// <summary>
+    /// Gets whether this is raised by <see cref="VersionTagPlugin.VersionDeprecationPreview"/>: a dry run, nothing
+    /// has been written and a listener must change nothing. It describes what it would do with <see cref="AddPreview(string)"/>.
+    /// </summary>
+    public bool IsPreview => _previews != null;
+
+    /// <summary>
+    /// Describes what the listener would do (one line of the closing summary of the dry run).
+    /// Throws when <see cref="IsPreview"/> is false.
+    /// </summary>
+    /// <param name="description">What the listener would do.</param>
+    public void AddPreview( string description )
+    {
+        Throw.CheckState( IsPreview );
+        Throw.CheckNotNullOrWhiteSpaceArgument( description );
+        _previews!.Add( description );
+    }
+
+    internal List<string>? Previews => _previews;
 
     /// <summary>
     /// Gets the release the command named: the root of the deprecation. It is the first

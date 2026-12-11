@@ -127,10 +127,7 @@ public sealed partial class VersionTagPlugin
         {
             var info = tc.DeprecatedInfo!;
             var repo = tc.Repo;
-            // The published names of the release: a "+fake" base is published under its "--ci.0" name only.
-            var names = new List<SVersion>();
-            if( !tc.IsFakeVersion ) names.Add( tc.Version.SetBuildMetaData( null ) );
-            if( tc.CI0Version != null ) names.Add( tc.CI0Version );
+            var names = GetPublishedNames( tc );
             var packages = info.ContentInfo.Produced.Where( id => info.IsExpiring( id ) ).ToList();
             // The regular tags are removed (and the local artifacts and the provider release deleted) once the
             // whole release has expired.
@@ -147,6 +144,8 @@ public sealed partial class VersionTagPlugin
             bool ok = true;
             bool throttled = false;
             var kept = new List<string>();
+            // The feeds the packages are not on anymore: the one line on the screen names them.
+            var removedFrom = new List<string>();
             foreach( var f in feeds )
             {
                 var forFeed = names.Where( v => f.CanPush( v.VersionKind, v.IsCI ) ).ToList();
@@ -167,6 +166,7 @@ public sealed partial class VersionTagPlugin
                     ok = false;
                     continue;
                 }
+                bool feedOk = true;
                 foreach( var id in packages )
                 {
                     foreach( var v in forFeed )
@@ -174,11 +174,12 @@ public sealed partial class VersionTagPlugin
                         // Deleting is idempotent: a package that is not on the feed is not a failure.
                         switch( await client.TryDeleteAsync( monitor, id, v ).ConfigureAwait( false ) )
                         {
-                            case NuGetDeleteResult.Throttled: throttled = true; break;
-                            case NuGetDeleteResult.Failed: ok = false; break;
+                            case NuGetDeleteResult.Throttled: throttled = true; feedOk = false; break;
+                            case NuGetDeleteResult.Failed: ok = false; feedOk = false; break;
                         }
                     }
                 }
+                if( feedOk ) removedFrom.Add( f.Name );
             }
             foreach( var id in packages )
             {
@@ -216,7 +217,8 @@ public sealed partial class VersionTagPlugin
                 success = false;
                 continue;
             }
-            monitor.Info( ScreenType.ScreenTag, $"Cleaned {what}{(kept.Count > 0 ? $" (kept: {kept.Concatenate()})" : "")}." );
+            var removed = removedFrom.Count > 0 ? $": package(s) {packages.Concatenate()} removed from {removedFrom.Concatenate()}" : "";
+            monitor.Info( ScreenType.ScreenTag, $"Cleaned {what}{removed}{(kept.Count > 0 ? $" (kept: {kept.Concatenate()})" : "")}." );
             cleaned.Add( tc );
         }
         bool pushed = true;
@@ -243,6 +245,16 @@ public sealed partial class VersionTagPlugin
             }
         }
         return success;
+    }
+
+    // The published names of a release: its version (unless it is a "+fake", published under its "--ci.0"
+    // name only) and its "--ci.0".
+    static List<SVersion> GetPublishedNames( TagCommit tc )
+    {
+        var names = new List<SVersion>();
+        if( !tc.IsFakeVersion ) names.Add( tc.Version.SetBuildMetaData( null ) );
+        if( tc.CI0Version != null ) names.Add( tc.CI0Version );
+        return names;
     }
 
     static void DisplayCleanupSummary( IActivityMonitor monitor,

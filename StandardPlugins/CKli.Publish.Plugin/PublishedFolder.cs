@@ -161,6 +161,12 @@ public sealed partial class PublishedFolder
     public bool IsDirty => _profiles.Values.Any( i => i.IsDirty );
 
     /// <summary>
+    /// Gets the versions of the profiles that have been added, removed or updated since the last <see cref="Save"/>,
+    /// ordered. <see cref="Reload"/> forgets these changes.
+    /// </summary>
+    public IEnumerable<TimeVersion> DirtyVersions => _profiles.Values.Where( i => i.IsDirty ).Select( i => i.Version ).Order();
+
+    /// <summary>
     /// Gets the full path of the file that contains (or would contain) the profile of a version.
     /// </summary>
     /// <param name="version">The version.</param>

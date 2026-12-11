@@ -229,13 +229,18 @@ parameters:
   in the World: every published version (CI ones included) of the repository that produced the package gets an entry
   for that package only (the whole release when the package is the only one it produced).
 - The three deprecation commands (`version deprecate`, `branch deprecate`, `package deprecate`) take `--dry-run`: the
-  whole propagation is computed and displayed ("Would create 'v1.0.0+deprecated' in 'X'", with the version tags that
-  an expired deprecation removes), and nothing is written, pushed or cleaned. The impact of a deprecation can be
-  huge: deprecating a widely consumed release reaches every release that consumes it, transitively.
-- A deprecation ends with a summary: the releases deprecated (and in how many repositories), their expiration, where
+  whole propagation is computed and nothing is written, pushed or cleaned. Its summary lists the releases that would
+  be deprecated per repository, counts the package versions that would leave the feeds (now when expired, on
+  expiration otherwise) and adds what the listeners of [`VersionDeprecationPreview`](#versiondeprecated--the-extension-point-this-plugin-offers)
+  would do: the published profiles that would be deprecated or removed. The impact of a deprecation can be huge:
+  deprecating a widely consumed release reaches every release that consumes it, transitively.
+- A deprecation ends with a summary: the releases deprecated, listed per repository (the tag creations are only
+  logged), their expiration, where
   the propagation stopped and whether the tags have been pushed. The cleanup (`version cleanup`, and the one that
-  follows an `--immediate` deprecation) ends with its own: the releases cleaned, the ones left expiring and why (a
-  feed that refuses more deletions for now, or errors) with the command that finishes the job.
+  follows an `--immediate` deprecation) displays one line per cleaned release ("Cleaned 'X/v1.0.0': package(s) A, B
+  removed from NuGet, Signature-OpenSource.": each package deletion is only logged) and ends with its own summary:
+  the releases cleaned, the ones left expiring and why (a feed that refuses more deletions for now, or errors) with
+  the command that finishes the job.
 
 Note: the day-to-day raw tag transport commands (`tag list`, `tag fetch`, `tag pull`, `tag push`, `tag delete`) live
 in **CKli.Core**, not in this plugin — VersionTag.Plugin only reasons about tags once they're present locally.
@@ -358,6 +363,10 @@ synchronous at the cost of forcing every listener to be synchronous too.
 | `Releases` | Every release that is now deprecated, or some packages of which are — the roots plus the consumers the propagation reached and could tag. |
 | `DeprecatedReleases` | The `Releases` with the packages deprecated in each one (empty: the whole release). |
 | `DeprecatedPackages` | Those flattened to `PackageInstance`s: each deprecated package identifier at the version its release published. |
+| `IsPreview` / `AddPreview(string)` | True when raised by `VersionDeprecationPreview` (a `--dry-run`): nothing has been written, the listener changes nothing and describes what it would do with `AddPreview`, a line of the dry run's summary. |
+
+A `--dry-run` raises `VersionDeprecationPreview` instead, with the same arguments: it is a distinct event so that a
+listener of `VersionDeprecated` never mistakes a dry run for a real deprecation. `CKli.Publish.Plugin` listens to both.
 
 `Releases` is deliberately **not** the propagation's `visited` set. `EnsureImpliedDeprecatedTag` adds a release to
 `visited` even when it stops there — no version tag left, or a `+fake` one — and only warns; such a release carries no

@@ -283,7 +283,7 @@ public sealed partial class NuGetFeedClient : IDisposable
                                        _ => _apiKey,
                                        _ => true,
                                        noServiceEndpoint: false,
-                                       new LoggerAdapter( logger ) );
+                                       new LoggerAdapter( logger, warningsAsInfo: true ) );
             }
             return NuGetDeleteResult.Deleted;
         }
