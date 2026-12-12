@@ -13,8 +13,8 @@ namespace CKli.Core.Tests;
 /// <summary>
 /// "ckli repo remove" loses nothing by default: a dirty working folder is refused, the repository is pulled and pushed
 /// first (unless --no-push), and a folder that can't be moved out of the World leaves the World unchanged.
-/// The check of the published versions is done by the HotZone plugin (Plugins.Tests). "--archive" is covered by
-/// <see cref="RemoteArchiveTests"/>.
+/// The check of the published versions is done by the HotZone plugin (Plugins.Tests). It never archives the remote:
+/// "ckli remote archive" does (see <see cref="RemoteArchiveTests"/>).
 /// </summary>
 [TestFixture]
 public class RepoRemoveTests

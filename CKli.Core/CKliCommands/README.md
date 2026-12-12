@@ -182,9 +182,18 @@ checked: CKli.Core doesn't know the branch model.
 Archive (make read-only) or unarchive a remote repository through its hosting provider. Both are idempotent: a
 repository already in the requested state is a success.
 
-`remote archive` refuses a repository of the current World, designated by its name or its url (pushing to it would
-fail): `repo remove <name> --archive` removes it from the World and archives it. It also refuses the Stack
-repository. A repository that is no longer in the World is designated by its url.
+`remote archive` is the only command that archives a repository. It refuses a repository of the current World,
+designated by its name or its url (pushing to it would fail): `repo remove <name>` removes it from the World first. It
+also refuses the Stack repository. A repository that is no longer in the World is designated by its url.
+
+**A repository that is still in use can't be archived.** It is in use while one of its packages is not dead and may
+need a fix, which requires a pushable repository, in **any** World of the Stack. The same remote serves every World
+that defines it: a Long Term Support World (`CK@net8`) fixes the versions of its own range (its `InfVersion` and
+`SupVersion`). So `remote archive` also refuses a repository that another World of the Stack still defines, as read
+from the World definition files of the Stack repository (it is pulled first, so that a World created or changed by
+someone else is seen): it must be removed from these Worlds first. Each World's `repo remove` checks that the
+versions in its own range are dead (only that World's plugins can read them: a LTS World runs its own pinned CKli),
+so a repository that no World defines anymore has been checked everywhere. The remaining trust is in these removals: one forced with `--allow-alive-versions` is not checked again.
 
 `remote unarchive` accepts a repository of the current World (to repair a mistaken archive) or any url.
 
@@ -377,7 +386,7 @@ The new repository is created private or public according to the Stack: see
 As for `repo add`, `--allow-lts` is required when the current World is a LTS one, and a `push` (typically
 with `--stack-only`) publishes the addition.
 
-### `repo remove <name or url> --no-push --archive --allow-alive-versions --allow-lts`
+### `repo remove <name or url> --no-push --allow-alive-versions --allow-lts`
 Removes an existing Repo from the current world.
 
 If the current World is a LTS one (`CK@Net8`), `--allow-lts` must be specified because
@@ -412,12 +421,8 @@ being cloned nor checked.
 A loaded Repo prevents the layout from changing: once checked, the repository is removed by a new World opened
 without the plugins.
 
-With `--archive`, the remote repository is archived once the repository is removed from the World (see
-`remote archive`): an archived remote is read-only, so once pushed the clone must have no unpushed work left — no
-stash, and no local branch with commits that no remote-tracking branch contains (a branch that tracks no remote
-branch, or everything with `--no-push`). Otherwise the command fails before anything is removed. When the hosting provider cannot archive (the
-file system one cannot), this only emits a warning. When the archive itself fails, the removal stays done and the
-error gives the `remote archive <url>` to run.
+The remote repository is left as-is: once no World of the Stack defines the repository anymore, `remote archive <url>`
+archives it.
 
 ### `layout fix --delete-aliens`
 Compares the local layout of folders and repositories with the World's definition file

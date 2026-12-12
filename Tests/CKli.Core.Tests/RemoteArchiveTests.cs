@@ -1,5 +1,4 @@
 using CK.Core;
-using LibGit2Sharp;
 using NUnit.Framework;
 using Shouldly;
 using System;
@@ -10,7 +9,7 @@ using static CK.Testing.MonitorTestHelper;
 namespace CKli.Core.Tests;
 
 /// <summary>
-/// "ckli remote archive", "ckli remote unarchive", "ckli remote status" and "ckli repo remove --archive".
+/// "ckli remote archive", "ckli remote unarchive" and "ckli remote status".
 /// The file system provider cannot archive: archiving is a warning here, the real archiving is covered by the
 /// hosting providers' tests (<see cref="GitHosting.CommonProviderTests"/>).
 /// </summary>
@@ -44,7 +43,7 @@ public class RemoteArchiveTests
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
             (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "remote", "archive", "CKt-ActivityMonitor" )).ShouldBeFalse();
-            logs.ShouldContain( l => l.Contains( "Use 'ckli repo remove CKt-ActivityMonitor --archive'" ) );
+            logs.ShouldContain( l => l.Contains( "Remove it from the World first ('ckli repo remove CKt-ActivityMonitor')" ) );
         }
         // Neither can the Stack repository.
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
@@ -72,56 +71,86 @@ public class RemoteArchiveTests
         }
     }
 
+    /// <summary>
+    /// The same remote serves every World of the Stack that defines it: a repository that another World still defines
+    /// can't be archived (its versions there may need a fix). Each World's "repo remove" checks its own versions.
+    /// </summary>
     [Test]
-    public async Task repo_remove_archive_requires_no_unpushed_work_Async()
+    public async Task a_repository_of_another_World_cannot_be_archived_Async()
     {
         var context = TestEnv.EnsureCleanFolder();
-        var remotes = TestEnv.OpenRemotes( "CKt" );
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "clone", remotes.StackUri )).ShouldBeTrue();
-        context = context.ChangeDirectory( "CKt" );
-        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "add", remotes.GetUriFor( "CKt-ActivityMonitor" ) )).ShouldBeTrue();
-        var clone = context.CurrentDirectory.AppendPart( "CKt-ActivityMonitor" );
-        var worldFile = context.CurrentStackPath.AppendPart( "CKt.xml" );
+        var one = TestEnv.OpenRemotes( "One" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "clone", one.StackUri )).ShouldBeTrue();
+        var inStack = context.ChangeDirectory( "One" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, inStack, "world", "lts", "create", "@net8" )).ShouldBeTrue();
+        var worldFile = inStack.CurrentStackPath.AppendPart( "One.xml" );
 
+        // "repo remove" never archives: "remote archive" is the only way to archive a repository.
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "Unknown", "--archive" )).ShouldBeFalse();
-            logs.ShouldContain( l => l.Contains( "there is nothing to remove" ) );
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inStack, "repo", "remove", "OneRepo", "--archive" )).ShouldBeFalse();
+            logs.ShouldContain( "Unexpected arguments: '--archive'." );
         }
+        File.ReadAllText( worldFile ).ShouldContain( "OneRepo", customMessage: "Nothing has been removed." );
 
-        // An uncommitted file: a dirty working folder is always refused.
-        File.WriteAllText( clone.AppendPart( "Unpushed.txt" ), "Not pushed." );
+        // Removed from the default World only: the LTS World still defines it.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, inStack, "repo", "remove", "OneRepo" )).ShouldBeTrue();
+        File.ReadAllText( worldFile ).ShouldNotContain( "OneRepo" );
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive" )).ShouldBeFalse();
-            logs.ShouldContain( l => l.StartsWith( "Repository 'CKt-ActivityMonitor' has uncommitted changes" ) );
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inStack, "remote", "archive", one.GetUriFor( "OneRepo" ) )).ShouldBeFalse();
+            logs.ShouldContain( l => l.StartsWith( $"Repository '{one.GetUriFor( "OneRepo" )}' is still in World(s) 'One@net8'" ) );
         }
-        File.ReadAllText( worldFile ).ShouldContain( "CKt-ActivityMonitor", customMessage: "Nothing has been removed." );
-        Directory.Exists( clone ).ShouldBeTrue();
-
-        // A commit that no remote branch contains: with --no-push, it would be lost.
-        string branchName;
-        using( var r = new Repository( clone ) )
-        {
-            Commands.Stage( r, "*" );
-            var signature = new Signature( "test", "(none)", DateTimeOffset.Now );
-            r.Commit( "Not pushed.", signature, signature );
-            branchName = r.Head.FriendlyName;
-        }
+        // From the LTS World, it is a repository of the current World.
+        var inLTS = inStack.ChangeDirectory( "@net8" );
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive", "--no-push" )).ShouldBeFalse();
-            logs.ShouldContain( l => l.Contains( $"has unpushed work: branch '{branchName}' has 1 commit(s) that no remote branch contains" ) );
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inLTS, "remote", "archive", "OneRepo" )).ShouldBeFalse();
+            logs.ShouldContain( l => l.Contains( "Remove it from the World first ('ckli repo remove OneRepo')" ) );
         }
 
-        // By default, the commit is pushed: the repository is removed and its remote archived (here, a warning).
+        // Once no World defines it, it can be archived (here, a warning).
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, inLTS, "repo", "remove", "OneRepo", "--allow-lts" )).ShouldBeTrue();
         using( TestHelper.Monitor.CollectTexts( out var logs ) )
         {
-            (await CKliCommands.ExecAsync( TestHelper.Monitor, context, "repo", "remove", "CKt-ActivityMonitor", "--archive" )).ShouldBeTrue();
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, inStack, "remote", "archive", one.GetUriFor( "OneRepo" ) )).ShouldBeTrue();
             logs.ShouldContain( l => l.Contains( "cannot archive a repository" ) );
         }
-        File.ReadAllText( worldFile ).ShouldNotContain( "CKt-ActivityMonitor" );
-        Directory.Exists( clone ).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// "remote archive" pulls the Stack first: a World that another developer has created is seen.
+    /// </summary>
+    [Test]
+    public async Task remote_archive_sees_the_Worlds_of_the_remote_Stack_Async()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var one = TestEnv.OpenRemotes( "One" );
+        var a = context.ChangeDirectory( "A" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, a, "clone", one.StackUri )).ShouldBeTrue();
+        a = a.ChangeDirectory( "One" );
+        // The first lock ever taken pushes the Stack's LockPrefix with the ".gitignore" that the clone created (the
+        // fixture has none): B clones after it, otherwise its own untracked ".gitignore" would prevent its pull.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, a, "world", "lock", "setup" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, a, "world", "unlock", "setup" )).ShouldBeTrue();
+        // The Stack registry is machine global: a second clone of the same Stack needs it cleared.
+        StackRepository.ClearRegistry( TestHelper.Monitor ).ShouldBeTrue();
+        var b = context.ChangeDirectory( "B" );
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, b, "clone", one.StackUri )).ShouldBeTrue();
+        b = b.ChangeDirectory( "One" );
+
+        // A creates the LTS World and removes the repository from the default World: B's clone knows none of this.
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, a, "world", "lts", "create", "@net8" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, a, "repo", "remove", "OneRepo" )).ShouldBeTrue();
+        (await CKliCommands.ExecAsync( TestHelper.Monitor, a, "push", "--stack-only" )).ShouldBeTrue();
+        Directory.Exists( b.CurrentStackPath.AppendPart( "@net8" ) ).ShouldBeFalse();
+        File.ReadAllText( b.CurrentStackPath.AppendPart( "One.xml" ) ).ShouldContain( "OneRepo" );
+
+        using( TestHelper.Monitor.CollectTexts( out var logs ) )
+        {
+            (await CKliCommands.ExecAsync( TestHelper.Monitor, b, "remote", "archive", one.GetUriFor( "OneRepo" ) )).ShouldBeFalse();
+            logs.ShouldContain( l => l.StartsWith( $"Repository '{one.GetUriFor( "OneRepo" )}' is still in World(s) 'One@net8'" ) );
+        }
     }
 
     [Test]

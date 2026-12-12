@@ -1,6 +1,8 @@
 using CK.Core;
 using CKli.Core;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,9 +21,10 @@ sealed class CKliRemoteArchive : Command
                 archive
                     ? """
                       [World] Archives a remote repository: it becomes read-only on its hosting provider.
-                      A repository of the current World cannot be archived (pushing to it would fail): remove it from
-                      the World with 'ckli repo remove <name> --archive'. A repository that is no longer in the World is
-                      designated by its url.
+                      A repository that a World of the Stack still defines cannot be archived: its versions may still
+                      need a fix there and pushing to it would fail. Remove it from every World first ('ckli repo remove
+                      <name>' checks that its versions in that World are dead), then archive it by its url.
+                      The Stack repository is pulled first: the check reads the latest definitions of the Worlds.
                       When the hosting provider cannot archive a repository, this only emits a warning.
                       """
                     : """
@@ -61,7 +64,9 @@ sealed class CKliRemoteArchive : Command
                                       bool archive,
                                       CancellationToken scopeAlive )
     {
-        if( !StackRepository.OpenWorldFromPath( monitor, context, out var stack, out var world, skipPullStack: true ) )
+        // Archiving checks the definitions of every World of the Stack: they must be the latest ones (a World may have
+        // been created, or may still define the repository, on the remote Stack only).
+        if( !StackRepository.OpenWorldFromPath( monitor, context, out var stack, out var world, skipPullStack: !archive ) )
         {
             return false;
         }
@@ -75,7 +80,7 @@ sealed class CKliRemoteArchive : Command
                 {
                     monitor.Error( $"""
                         Repository '{layout.Path.LastPart}' is in World '{world.Name.FullName}': an archived repository is read-only and pushing to it would fail.
-                        Use 'ckli repo remove {layout.Path.LastPart} --archive' to remove it from the World and archive it.
+                        Remove it from the World first ('ckli repo remove {layout.Path.LastPart}'), then archive it ('ckli remote archive {layout.Url}').
                         """ );
                     return false;
                 }
@@ -86,10 +91,17 @@ sealed class CKliRemoteArchive : Command
                 monitor.Error( $"'{nameOrUrl}' is neither a repository of World '{world.Name.FullName}' nor an absolute url." );
                 return false;
             }
-            else if( archive && IsSameUrl( url, stack.OriginUrl ) )
+            else if( archive )
             {
-                monitor.Error( $"'{url}' is the Stack repository: it cannot be archived." );
-                return false;
+                if( IsSameUrl( url, stack.OriginUrl ) )
+                {
+                    monitor.Error( $"'{url}' is the Stack repository: it cannot be archived." );
+                    return false;
+                }
+                if( !CheckInNoOtherWorld( monitor, stack, world.Name, url, url.ToString() ) )
+                {
+                    return false;
+                }
             }
             return await SetArchivedAsync( monitor, context, url, stack.IsPublic, archive, scopeAlive ).ConfigureAwait( false );
         }
@@ -102,6 +114,50 @@ sealed class CKliRemoteArchive : Command
     static bool IsSameUrl( Uri u1, Uri u2 ) => u1.ToString().TrimEnd( '/' ).Equals( u2.ToString().TrimEnd( '/' ), StringComparison.OrdinalIgnoreCase );
 
     /// <summary>
+    /// Checks that no World of the Stack other than <paramref name="current"/> defines the remote repository: the
+    /// same remote serves every World that defines it (a Long Term Support World fixes the older versions), and an
+    /// archived repository is read-only. Its versions there may still need a fix and that World could no more push.
+    /// <para>
+    /// The <paramref name="current"/> World is the one the command runs in: its repositories are designated by their
+    /// name and refused by the command itself.
+    /// </para>
+    /// <para>
+    /// Each World's "repo remove" checks that the published versions of the repository in its version range are dead:
+    /// once no World defines the repository, all its versions have been checked.
+    /// </para>
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="stack">The Stack.</param>
+    /// <param name="current">The current World.</param>
+    /// <param name="url">The remote repository url.</param>
+    /// <param name="displayName">The repository name to display.</param>
+    /// <returns>True when no other World defines the repository, false otherwise (an error is logged).</returns>
+    static bool CheckInNoOtherWorld( IActivityMonitor monitor, StackRepository stack, WorldName current, Uri url, string displayName )
+    {
+        var users = new List<LocalWorldName>();
+        foreach( var w in stack.WorldNames )
+        {
+            if( w.FullName == current.FullName ) continue;
+            var layout = w.LoadDefinitionFile( monitor )?.ReadLayout( monitor );
+            if( layout == null )
+            {
+                monitor.Error( $"Unable to read the definition of World '{w.FullName}': '{displayName}' cannot be archived without checking that this World doesn't use it." );
+                return false;
+            }
+            if( layout.Any( l => IsSameUrl( l.Url, url ) ) )
+            {
+                users.Add( w );
+            }
+        }
+        if( users.Count == 0 ) return true;
+        monitor.Error( $"""
+            Repository '{displayName}' is still in World(s) '{users.Select( w => w.FullName ).Concatenate( "', '" )}': an archived repository is read-only, it could no more be pushed to nor fixed from there.
+            Remove it from {(users.Count == 1 ? "this World" : "these Worlds")} first ('ckli repo remove <name>' from {(users.Count == 1 ? "its" : "each")} folder, with --allow-lts in a Long Term Support World): the removal checks that its versions there are dead.
+            """ );
+        return false;
+    }
+
+    /// <summary>
     /// Archives or unarchives a remote repository. When its hosting provider cannot archive, this emits a warning
     /// and succeeds.
     /// </summary>
@@ -112,7 +168,7 @@ sealed class CKliRemoteArchive : Command
     /// <param name="archive">True to archive, false to unarchive.</param>
     /// <param name="cancellation">The cancellation token.</param>
     /// <returns>True on success, false on error.</returns>
-    internal static async Task<bool> SetArchivedAsync( IActivityMonitor monitor,
+    static async Task<bool> SetArchivedAsync( IActivityMonitor monitor,
                                                        CKliEnv context,
                                                        Uri url,
                                                        bool isPublic,

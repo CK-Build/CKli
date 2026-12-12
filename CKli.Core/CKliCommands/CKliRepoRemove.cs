@@ -16,15 +16,13 @@ sealed class CKliRepoRemove : Command
                 Fails on a dirty working folder. Pushes the repository's branches first (like 'ckli push'), unless --no-push.
                 The plugins check that it can leave the World first: by default, a repository whose published versions
                 are still alive (they may need a fix) is refused, these versions are listed.
-                With --archive, its remote repository is archived afterwards (when the hosting provider cannot
-                archive, this only emits a warning) and the local clone must have no unpushed work: uncommitted
-                changes, stashes or commits that no remote branch contains.
+                The remote repository is left as-is: 'ckli remote archive <url>' archives it once no World of the
+                Stack defines it anymore.
                 """,
                 [("nameOrUrl", "Name or url of the repository to remove.")],
                 [],
                 [
                     (["--no-push"], "Doesn't push the repository's branches: their unpushed commits are lost."),
-                    (["--archive"], "Archives the remote repository once removed from the World."),
                     (["--allow-alive-versions"], "Removes the repository even when some of its published versions are still alive (only warns)."),
                     (["--allow-lts"], "Allows the current world to be a Long Term Support world.")
                 ],
@@ -39,14 +37,13 @@ sealed class CKliRepoRemove : Command
     {
         string nameOrUrl = cmdLine.EatArgument();
         bool noPush = cmdLine.EatFlag( "--no-push" );
-        bool archive = cmdLine.EatFlag( "--archive" );
         bool allowAliveVersions = cmdLine.EatFlag( "--allow-alive-versions" );
         bool allowLTS = cmdLine.EatFlag( "--allow-lts" );
         if( !cmdLine.Close( monitor ) )
         {
             return ValueTask.FromResult( false );
         }
-        return new ValueTask<bool>( RepoRemoveAsync( monitor, this, context, nameOrUrl, noPush, archive, allowAliveVersions, allowLTS, scopeAlive ) );
+        return new ValueTask<bool>( RepoRemoveAsync( monitor, this, context, nameOrUrl, noPush, allowAliveVersions, allowLTS, scopeAlive ) );
     }
 
     static async Task<bool> RepoRemoveAsync( IActivityMonitor monitor,
@@ -54,7 +51,6 @@ sealed class CKliRepoRemove : Command
                                              CKliEnv context,
                                              string nameOrUrl,
                                              bool noPush,
-                                             bool archive,
                                              bool allowAliveVersions,
                                              bool allowLTS,
                                              CancellationToken scopeAlive )
@@ -72,16 +68,8 @@ sealed class CKliRepoRemove : Command
             }
             if( !world.TryFindLayout( nameOrUrl, out var layout ) )
             {
-                if( !archive )
-                {
-                    // RemoveRepository warns that there is nothing to remove.
-                    return world.RemoveRepository( monitor, nameOrUrl );
-                }
-                monitor.Error( $"""
-                    Repository '{nameOrUrl}' is not defined in world '{world.Name.FullName}': there is nothing to remove.
-                    To archive a remote repository that is no longer in the World, use 'ckli remote archive <url>'.
-                    """ );
-                return false;
+                // RemoveRepository warns that there is nothing to remove.
+                return world.RemoveRepository( monitor, nameOrUrl );
             }
             var name = layout.Path.LastPart;
             bool isCloned = Directory.Exists( layout.Path.AppendPart( ".git" ) );
@@ -145,21 +133,6 @@ sealed class CKliRepoRemove : Command
                 }
             }
 
-            // Once archived, the remote is read-only: the clone's unpushed work (stashes, branches that track no remote
-            // branch, everything with --no-push) would be lost (or require an unarchive).
-            if( archive && repo != null )
-            {
-                var unpushed = GitRepository.GetUnpushedWork( repo.GitRepository.Repository );
-                if( unpushed.Count > 0 )
-                {
-                    monitor.Error( $"""
-                        Repository '{name}' has unpushed work: {unpushed.Concatenate( "; " )}.
-                        Push it (or discard it) before removing and archiving the repository.
-                        """ );
-                    return false;
-                }
-            }
-
             if( !world.CanChangeLayout )
             {
                 // A loaded Repo prevents the layout from changing: the removal is done by a new World. It doesn't
@@ -173,20 +146,7 @@ sealed class CKliRepoRemove : Command
             }
 
             // RemoveRepository handles the WorldDefinition file save and commit.
-            if( !world.RemoveRepository( monitor, nameOrUrl ) )
-            {
-                return false;
-            }
-            if( archive
-                && !await CKliRemoteArchive.SetArchivedAsync( monitor, context, layout.Url, stack.IsPublic, archive: true, scopeAlive ).ConfigureAwait( false ) )
-            {
-                monitor.Error( $"""
-                    Repository '{name}' has been removed from the World but its remote is not archived.
-                    Run 'ckli remote archive {layout.Url}' once the problem is fixed.
-                    """ );
-                return false;
-            }
-            return true;
+            return world.RemoveRepository( monitor, nameOrUrl );
         }
         finally
         {
