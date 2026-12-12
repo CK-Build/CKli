@@ -300,7 +300,7 @@ it), build from the World root and commit.
 
 A repository whose every package is retired is not removed blindly: its published versions may still need a fix, which
 can't be done once it has left the World. The plugin handles `WorldEvents.RepoRemoving` (raised by `ckli repo remove`
-with the loaded Repo, see [the command](../../CKli.Core/CKliCommands/README.md#repo-remove-name-or-url---no-push---archive---allow-alive-versions---allow-lts)):
+with the loaded Repo, see [the command](../../CKli.Core/CKliCommands/README.md#repo-remove-name-or-url---no-push---allow-alive-versions---allow-lts)):
 
 1. It fetches the repository's version tags first: a version published (or deprecated) from another clone must be seen.
 2. `HotZonePlugin.GetAliveVersions` reads the `VersionTagInfo` (never the raw tags): the **alive versions** are the
@@ -318,6 +318,9 @@ commit, the project of the package is one: the same test as "a tombstone is publ
 refused unless `--allow-alive-versions` is specified, which turns the refusals into warnings. So the end of a
 repository is: `project retire` (every project), build and publish the tombstones, deprecate every version (the
 current one included, it only produced tombstones), wait for the expirations (or `--immediate`), `repo remove`.
+These are the versions of the current World's range only: in a Stack with Long Term Support Worlds, each World that
+defines the repository removes it. Only then can `remote archive <url>` archive it: it refuses a repository that a
+World of the Stack still defines.
 
 ## Plugin wiring
 
