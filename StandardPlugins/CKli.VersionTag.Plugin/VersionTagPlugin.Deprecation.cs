@@ -88,6 +88,7 @@ public sealed partial class VersionTagPlugin
                                               [Description("Allow the deprecated tag to already exist and updates it (must not already be expired).")]
                                               bool allowUpdate = false,
                                               [Description("Displays what would be deprecated (the whole propagation) without changing anything.")]
+                                              [OptionName( "--dry-run,-d" )]
                                               bool dryRun = false )
     {
         // A package instance ("Id@Version") is not a version of the current repository.
@@ -217,6 +218,7 @@ public sealed partial class VersionTagPlugin
                                               [Description("Updates the versions in which the package is already deprecated (unless expired).")]
                                               bool allowUpdate = false,
                                               [Description("Displays what would be deprecated (the whole propagation) without changing anything.")]
+                                              [OptionName( "--dry-run,-d" )]
                                               bool dryRun = false )
     {
         if( !TryGetDaysDelay( monitor, days, immediate, out int daysDelay ) )
@@ -282,6 +284,7 @@ public sealed partial class VersionTagPlugin
                                              [Description("Allow the deprecated tags to already exist and updates them (must not already be expired).")]
                                              bool allowUpdate = false,
                                              [Description("Displays what would be deprecated (the whole propagation) without changing anything.")]
+                                             [OptionName( "--dry-run,-d" )]
                                              bool dryRun = false )
     {
         var branch = _branchModel.BranchNamespace.FindRequired( monitor, _branchModel.BranchNamespace.RemoveDevPrefix( branchName, out _ ) );

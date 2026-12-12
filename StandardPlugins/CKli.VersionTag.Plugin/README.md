@@ -201,7 +201,7 @@ parameters:
 
 - `version bump <version>` — `version` must be a stable `Major.Minor.Patch` (no prerelease/build metadata), greater
   than every existing non-fake, non-local version and within `[InfVersion, SupVersion[`.
-- `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--package|-p <ids>] [--allow-update] [--dry-run]` — `--days`/`--immediate`
+- `version deprecate <version> [--reason <text>] [--days <n> | --immediate] [--package|-p <ids>] [--allow-update] [--dry-run|-d]` — `--days`/`--immediate`
   are mutually exclusive when creating; `--allow-update` is required to edit an existing, non-expired `+deprecated`
   tag. The packages of the repository's **current** version (`VersionTagInfo.CurrentStable`: the top stable that
   was actually published — `HotZone.LastStable`, or the published stable below it when that one is, or carries, a
@@ -225,7 +225,7 @@ parameters:
   on the World's NuGet feeds (network). The versions are grouped by the nuspec's repository url; in JSON these
   producers have `"external": true` and a `null` repo, and each version has `consumed`, `cached`, `feeds` and the
   nuspec metadata instead of a state. A package found nowhere is an error.
-- `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update] [--dry-run]` — runs from anywhere
+- `package deprecate <packageId> [--reason <text>] [--days <n> | --immediate] [--allow-update] [--dry-run|-d]` — runs from anywhere
   in the World: every published version (CI ones included) of the repository that produced the package gets an entry
   for that package only (the whole release when the package is the only one it produced).
 - The three deprecation commands (`version deprecate`, `branch deprecate`, `package deprecate`) take `--dry-run`: the

@@ -26,6 +26,7 @@ public sealed partial class VersionTagPlugin
     public async Task<bool> VersionCleanup( IActivityMonitor monitor,
                                             CKliEnv context,
                                             [Description( "Displays what would be deprecated and cleaned without doing it." )]
+                                            [OptionName( "--dry-run,-d" )]
                                             bool dryRun = false,
                                             [Description( "Doesn't apply the deprecation policy: only cleans the expired deprecations." )]
                                             bool noPolicy = false )
