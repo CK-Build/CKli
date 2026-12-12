@@ -287,27 +287,48 @@ public sealed partial class VersionTagPlugin
                                              [OptionName( "--dry-run,-d" )]
                                              bool dryRun = false )
     {
-        var branch = _branchModel.BranchNamespace.FindRequired( monitor, _branchModel.BranchNamespace.RemoveDevPrefix( branchName, out _ ) );
-        if( branch == null )
+        var ns = _branchModel.BranchNamespace;
+        var name = ns.RemoveDevPrefix( branchName, out _ );
+        var branch = ns.Find( name );
+        if( branch != null )
+        {
+            return await DeprecateBranchAsync( monitor, context, branch.Name, branch.VersionKind, branch.Match, reason, days, immediate, allowUpdate, dryRun ).ConfigureAwait( false );
+        }
+        // A branch that is not opened (it has been closed or discarded, or has never been opened here) can still
+        // have published versions: its line is enough to find them ("explo/name" or "alpha".."zulu").
+        var ltsName = World.Name.LTSName;
+        if( ltsName != null && name.Length > ltsName.Length + 1 && name.StartsWith( ltsName, StringComparison.Ordinal ) && name[ltsName.Length] == '/' )
+        {
+            name = name.Substring( ltsName.Length + 1 );
+        }
+        if( !BranchModel.Plugin.BranchName.TryParseBranchName( monitor, name, out var csPrerelease ) )
         {
             return false;
         }
-        return await DeprecateBranchAsync( monitor, context, branch, reason, days, immediate, allowUpdate, dryRun ).ConfigureAwait( false );
+        string exploName = csPrerelease == CSVersionKind.None ? name.Substring( 6 ) : "";
+        var kind = csPrerelease == CSVersionKind.None ? CSVersionKind.Exploratory : csPrerelease;
+        bool Match( SVersion v ) => kind == CSVersionKind.Exploratory
+                                        ? v.VersionKind == CSVersionKind.Exploratory && v.ExploratoryName.Equals( exploName, StringComparison.Ordinal )
+                                        : v.VersionKind == kind;
+        monitor.Info( ScreenType.ScreenTag, $"Branch '{WorldName.EnsureLTSPrefix( ltsName, name )}' is not opened: deprecating the published versions of its line." );
+        return await DeprecateBranchAsync( monitor, context, WorldName.EnsureLTSPrefix( ltsName, name ), kind, Match, reason, days, immediate, allowUpdate, dryRun ).ConfigureAwait( false );
     }
 
     async Task<bool> DeprecateBranchAsync( IActivityMonitor monitor,
                                            CKliEnv context,
-                                           BranchModel.Plugin.BranchName branch,
+                                           string branchName,
+                                           CSVersionKind versionKind,
+                                           Func<SVersion, bool> match,
                                            string? reason,
                                            string? days,
                                            bool immediate,
                                            bool allowUpdate,
                                            bool dryRun )
     {
-        if( branch.VersionKind == CSVersionKind.Stable )
+        if( versionKind == CSVersionKind.Stable )
         {
             monitor.Error( $"""
-                Branch '{branch.Name}' is the stable branch: its versions can't be deprecated as a whole (the current versions can't be deprecated).
+                Branch '{branchName}' is the stable branch: its versions can't be deprecated as a whole (the current versions can't be deprecated).
                 Deprecate versions ('ckli version deprecate <version>') or packages ('ckli package deprecate <package>').
                 """ );
             return false;
@@ -325,7 +346,7 @@ public sealed partial class VersionTagPlugin
                 if( (tc.IsFakeVersion && tc.CI0Version == null) || tc.IsBuildingOrLocal || tc.BuildContentInfo == null ) continue;
                 // A release whose base is a "+fake" is published under its "--ci.0" name.
                 var v = tc.IsFakeVersion ? tc.CI0Version! : tc.Version.SetBuildMetaData( null );
-                if( !branch.Match( v ) || info.CurrentStable == tc ) continue;
+                if( !match( v ) || info.CurrentStable == tc ) continue;
                 if( tc.IsDeprecatedVersion && (!allowUpdate || tc.DeprecatedInfo!.HasExpired || tc.DeprecatedInfo.FindEntry( [] ) == null) )
                 {
                     monitor.Trace( $"'{info.Repo.DisplayPath}/v{v}' is already deprecated." );
@@ -336,10 +357,10 @@ public sealed partial class VersionTagPlugin
         }
         if( roots.Count == 0 )
         {
-            monitor.Info( ScreenType.ScreenTag, $"No published version of branch '{branch.Name}' to deprecate." );
+            monitor.Info( ScreenType.ScreenTag, $"No published version of branch '{branchName}' to deprecate." );
             return true;
         }
-        monitor.Info( ScreenType.ScreenTag, $"{(dryRun ? "Would deprecate" : "Deprecating")} {roots.Count} version(s) of branch '{branch.Name}'." );
+        monitor.Info( ScreenType.ScreenTag, $"{(dryRun ? "Would deprecate" : "Deprecating")} {roots.Count} version(s) of branch '{branchName}'." );
         return await DeprecateAsync( monitor, context, roots, reason, daysDelay, allowUpdate, dryRun: dryRun ).ConfigureAwait( false );
     }
 
