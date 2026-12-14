@@ -232,6 +232,17 @@ public sealed partial class HotZonePlugin
                                           () => p.SetProjectReference( e, qPath )) );
                         }
                     }
+                    else if( p.IsRoslynComponent )
+                    {
+                        // A Roslyn component has no dependency for CKli: its references are never converted. Left
+                        // untouched, this one would target a project of another repository.
+                        monitor.Error( $"""
+                                        '{r.DisplayPath}/{p.Path}' is a Roslyn component that references '{q.Name}': after the move, they are in
+                                        different repositories and the references of a Roslyn component are never converted into package references.
+                                        Move them together, or neither of them.
+                                        """ );
+                        success = false;
+                    }
                     else if( !IsPackable( q ) )
                     {
                         monitor.Error( $"""
@@ -250,6 +261,9 @@ public sealed partial class HotZonePlugin
                                       () => p.SetPackageReference( e, qName, version )) );
                     }
                 }
+                // The package references of a Roslyn component are left untouched (they pin what it is built against)
+                // and are not dependencies.
+                if( p.IsRoslynComponent ) continue;
                 foreach( var (e, packageId) in p.PackageReferences )
                 {
                     if( !finalProducers.TryGetValue( packageId, out var producer ) ) continue;
@@ -611,7 +625,7 @@ public sealed partial class HotZonePlugin
     }
 
     // The version written in a new package reference: the one the consumer repository already uses for this package if any
-    // (one version per package in a repository), otherwise the target's starting version for a package it receives, or the
+    // (one version per package in a repository: a Roslyn component, which has no dependency, is not considered), otherwise the target's starting version for a package it receives, or the
     // version the producer offers on the branch (see GetOfferedVersion). A build must follow the move: it rewrites these
     // versions.
     SVersion GetReferenceVersion( IActivityMonitor monitor,
@@ -627,6 +641,7 @@ public sealed partial class HotZonePlugin
         {
             foreach( var p in list )
             {
+                if( p.IsRoslynComponent ) continue;
                 foreach( var (e, id) in p.PackageReferences )
                 {
                     var text = (string?)e.Attribute( CKli.Core.XNames.Version );

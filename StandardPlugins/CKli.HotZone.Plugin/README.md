@@ -217,6 +217,11 @@ of the World, or both. It is implemented by `HotZonePlugin.ProjectMove`.
     target's starting version for a package it receives, or the version the producer offers on the branch (its best
     build for the branch, a CI or `local/` one included, or its greatest built version: a version that exists, so that
     the consumer restores). A build must follow the move, and it rewrites these versions anyway.
+  - **a Roslyn component** (`<IsRoslynComponent>true</IsRoslynComponent>`: an analyzer, a source generator) has no
+    dependency for CKli: its `<PackageReference>` are left untouched (they pin what it is built against, a package now
+    produced by its own repository stays a package reference) and are not dependencies of its repository; its version
+    is never the one a new package reference borrows. Its `<ProjectReference>` paths inside a repository follow the
+    moved projects like any other.
 - **The target's starting version:** when it receives packable projects from other repositories, a `+fake` version
   tag is set on the target's `dev/` branch (`VersionTagPlugin.BumpVersion`) at the next patch above the highest version
   of the target and of these sources (their `+fake` included). A moved package is never produced again in a version a
@@ -233,6 +238,8 @@ It refuses, before changing anything, when:
   the target's `Tests/` folder);
 - a reference that crosses a repository boundary targets a project that is not packable (`<IsPackable>false</IsPackable>`
   or a test project): they must move together;
+- a `<ProjectReference>` of a Roslyn component would cross a repository boundary: it is never converted, they must move
+  together;
 - the target and a source would depend on each other (a cycle). Moving the downstream projects first avoids it.
 
 **`--dry-run`** runs the checks and displays the plan, and changes nothing: the moved folders and their solution

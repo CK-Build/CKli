@@ -52,6 +52,12 @@ public sealed class MutableProject
                                                     .FirstOrDefault();
 
     /// <summary>
+    /// Gets whether this project is a compiler (Roslyn) extension: it has no dependency for CKli
+    /// (see <see cref="GitSolutionContent.Project.IsRoslynComponent"/>).
+    /// </summary>
+    public bool IsRoslynComponent => CommonSolution.IsRoslynComponent( _document.Root! );
+
+    /// <summary>
     /// Gets the attribute values, other than the &lt;ProjectReference&gt; paths, that go up the folders ("..\" or "../"):
     /// they break when the project changes of depth, and nothing rewrites them.
     /// </summary>
