@@ -104,8 +104,8 @@ actual solution walker:
 
 1. For every `<Project Path="..." />` under the `<Solution>` root, resolves `Path` through the
    `INormalizedFileProvider`, loads it as XML, and hands `(path, XElement)` to a `collector` callback.
-2. For every distinct folder between that project and the solution root (deduplicated via a `HashSet<string>` so a
-   shared parent is only visited once), also loads — if present — `Directory.Packages.props` then
+2. For every distinct folder between that project and the solution root, the root included (deduplicated via a
+   `HashSet<string>` so a shared parent is only visited once), also loads — if present — `Directory.Packages.props` then
    `Directory.Build.props`, walking up folder by folder, feeding each to the same `collector`.
 3. Missing `<Project Path="...">` targets are only warned about; anything else failing to parse aborts the whole walk
    (`false`).

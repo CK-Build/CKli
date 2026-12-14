@@ -330,15 +330,15 @@ public partial class GitSolutionContent
         _projectRemoves.Clear();
         return true;
 
-        // The "Directory.Build.props" of the folders from the project's one up to the root (excluded), exactly
-        // like CommonSolution.LoadAllProjectFiles loads them.
+        // The "Directory.Build.props" of the folders from the project's one up to the root (the empty path,
+        // included), exactly like CommonSolution.LoadAllProjectFiles loads them.
         static bool Inherits( Project p, NormalizedPath folder )
         {
-            for( var f = p.Path.RemoveLastPart(); !f.IsEmptyPath; f = f.RemoveLastPart() )
+            for( var f = p.Path.RemoveLastPart(); ; f = f.RemoveLastPart() )
             {
                 if( f.Equals( folder ) ) return true;
+                if( f.IsEmptyPath ) return false;
             }
-            return false;
         }
     }
 

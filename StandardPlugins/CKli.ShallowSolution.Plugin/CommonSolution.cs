@@ -15,7 +15,7 @@ static class CommonSolution
     /// <summary>
     /// Loads all projects defined in a .slnx file (&lt;Project Path="..." .../&gt;) as well
     /// as all "Directory.Packages.props" and "Directory.Build.props" (case insensitive) from
-    /// each project folder up to the root.
+    /// each project folder up to the root, the root included.
     /// </summary>
     /// <param name="monitor">The monitor.</param>
     /// <param name="root">The root that contains the <paramref name="solution"/>.</param>
@@ -79,7 +79,8 @@ static class CommonSolution
                                         HashSet<string> dedupFolders,
                                         LoadOptions loadOptions )
         {
-            if( path.IsEmptyPath || !dedupFolders.Add( path ) )
+            // The root folder is the empty path: it is loaded too, and it ends the walk.
+            if( !dedupFolders.Add( path ) )
             {
                 return true;
             }
@@ -91,7 +92,8 @@ static class CommonSolution
             {
                 return false;
             }
-            return LoadDirectoryFiles( monitor, files, collector, path.RemoveLastPart(), dedupFolders, loadOptions );
+            return path.IsEmptyPath
+                   || LoadDirectoryFiles( monitor, files, collector, path.RemoveLastPart(), dedupFolders, loadOptions );
 
             static bool LoadOptional( IActivityMonitor monitor,
                                       INormalizedFileProvider files,
