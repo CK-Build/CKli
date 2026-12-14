@@ -397,6 +397,16 @@ moved. `Synchronize` is deliberately **not** called: a stale World has already b
 to do, and it is the only step that could move a tip away from what the report describes. That is what keeps
 `--dry-run` and the write on the same content.
 
+**The `"$configurator"` of a solution.** The root configuration file of a CK solution, `ckonf.jsonc` (or
+`ckonf.json`, its former name: see
+[`CKonfFile`](https://github.com/CK-Build/CK-Packaging-Abstractions/blob/stable/CK.Packaging.Abstractions/README.md#the-configuration-file-of-a-ck-solution)),
+can name the catalog of the solution: a World and the version of one of its profiles, in its `"$configurator"` key
+(`ConfiguratorKey`). When that World is a World Reference, `deps update` writes in a pivot's key the profile it
+chose for the reference: in the commit of the package versions, or in its own commit ("chore: the "$configurator"
+of ckonf.jsonc names the aligned profile.") when no package moves. Only the `Version` string changes, the comments
+and the layout stay. A writer moves the file: a `ckonf.json` is rewritten as a `ckonf.jsonc`, the commit renames
+it. A repository that has both files is refused: which one is right is unknown.
+
 | Option | Meaning |
 |---|---|
 | `--branch,-b <name>` | As for the build commands. |
@@ -414,7 +424,7 @@ to do, and it is the only step that could move a tip away from what the report d
 #### The recorded profiles and the upstream check
 
 `deps update` chooses **one profile per World Reference** (the walk above) and, unless `--dry-run`, **records**
-it in the World definition file: a `<Profile Branch="â¦" Version="â¦" />` child of the `<Reference>`, one per branch of
+it in the World definition file: a `<Profile Branch="…" Version="…" />` child of the `<Reference>`, one per branch of
 this World (`WorldReference.Profiles`, see the
 [CKli.Core README](../../CKli.Core/README.md#profile--the-recorded-profile-of-a-reference-per-branch)).
 `RecordReferenceProfiles` calls `WorldDefinitionFile.SetReferenceProfiles`, which saves the file and commits in
@@ -437,6 +447,9 @@ The record is a committed fact, like a lock file, and the versions can still dri
   Only the **direct** dependencies are known before a restore.
 - Every consumed package that the recorded profile **produces** must be at the produced version. Otherwise
   it is a **mixed upstream**, reported with the repositories that disagree.
+- For a regular run, the `"$configurator"` of a solution that designates the reference must name the recorded
+  profile (`deps update` writes both, see above): otherwise it is an error. A repository that has both a
+  `ckonf.jsonc` and a `ckonf.json` is an error too.
 
 | Run | Mixed upstream, recorded CI profile | Unreadable recorded profile |
 |---|---|---|

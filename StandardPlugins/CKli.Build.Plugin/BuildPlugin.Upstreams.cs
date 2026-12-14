@@ -62,7 +62,8 @@ public sealed partial class BuildPlugin
         using( monitor.OpenInfo( $"Checking the recorded profiles of {references.Count} World Reference(s) for branch '{branchName}'." ) )
         {
             var consumed = CollectConsumedExternals( roadmap );
-            var keys = isRegular ? CollectConfiguratorKeys( roadmap ) : [];
+            var keys = isRegular ? CollectConfiguratorKeys( monitor, roadmap ) : [];
+            if( keys == null ) return false;
             var upstreams = ImmutableArray.CreateBuilder<PublishedProfile>();
             bool success = true;
             foreach( var r in references )
@@ -92,12 +93,12 @@ public sealed partial class BuildPlugin
                 // The "$configurator" of a solution of this World that names the reference must name its recorded
                 // profile: "deps update" writes both.
                 var stale = keys.Where( k => k.Key.Designates( r ) && k.Key.Version != recorded.ToString() )
-                                .Select( k => $"'{k.Repo.DisplayPath}/{ConfiguratorKey.FileName}' names '{k.Key.Version ?? "no version"}'." )
+                                .Select( k => $"'{k.Repo.DisplayPath}/{k.FileName}' names '{k.Key.Version ?? "no version"}'." )
                                 .ToList();
                 if( stale.Count > 0 )
                 {
                     monitor.Error( $"""
-                        Reference '{r.Url}': the "$configurator" of a {ConfiguratorKey.FileName} doesn't name the recorded profile 'v{recorded}':
+                        Reference '{r.Url}': the "$configurator" of a configuration file doesn't name the recorded profile 'v{recorded}':
                         {stale.Concatenate( Environment.NewLine )}
                         Run 'ckli deps update' to align them.
                         """ );
@@ -144,24 +145,46 @@ public sealed partial class BuildPlugin
         }
     }
 
-    // The "$configurator" keys of the root ckonf.json of the solutions, as they will be built: the content of the
-    // "dev/" branch, or of the branch.
-    static List<(Repo Repo, ConfiguratorKey Key)> CollectConfiguratorKeys( Roadmap roadmap )
+    // The "$configurator" keys of the root configuration file (CKonfFile) of the solutions, as they will be built: the
+    // content of the "dev/" branch, or of the branch. Null when a repository has both a ckonf.jsonc and a ckonf.json.
+    static List<(Repo Repo, string FileName, ConfiguratorKey Key)>? CollectConfiguratorKeys( IActivityMonitor monitor, Roadmap roadmap )
     {
-        var result = new List<(Repo, ConfiguratorKey)>();
+        var result = new List<(Repo, string, ConfiguratorKey)>();
         var branchName = roadmap.Graph.BranchName;
+        bool success = true;
         foreach( var s in roadmap.OrderedSolutions )
         {
             var b = s.Solution.BranchInfo.Branches[branchName.Index];
             var commit = b.GitDevBranch?.Tip ?? b.GitBranch?.Tip;
-            if( commit?[ConfiguratorKey.FileName]?.Target is not LibGit2Sharp.Blob blob ) continue;
-            using var stream = blob.GetContentStream();
-            using var buffer = new System.IO.MemoryStream();
-            stream.CopyTo( buffer );
-            var key = ConfiguratorKey.Read( buffer.ToArray() );
-            if( key != null ) result.Add( (s.Repo, key) );
+            if( commit == null ) continue;
+            if( !TryGetConfiguratorFile( monitor, s.Repo, commit, out var fileName, out var blob ) )
+            {
+                success = false;
+                continue;
+            }
+            if( blob == null ) continue;
+            var key = ConfiguratorKey.Read( ReadBlob( blob ) );
+            if( key != null ) result.Add( (s.Repo, fileName!, key) );
         }
-        return result;
+        return success ? result : null;
+    }
+
+    // The root configuration file of a commit (see CKonfFile): its blob is null when there is none. False when the
+    // commit has both a ckonf.jsonc and a ckonf.json.
+    static bool TryGetConfiguratorFile( IActivityMonitor monitor,
+                                        Repo repo,
+                                        LibGit2Sharp.Commit commit,
+                                        out string? fileName,
+                                        out LibGit2Sharp.Blob? blob )
+    {
+        blob = null;
+        if( !CKonfFile.TryResolve( n => commit[n]?.Target is LibGit2Sharp.Blob, out fileName, out var error ) )
+        {
+            monitor.Error( $"Repository '{repo.DisplayPath}': {error}" );
+            return false;
+        }
+        if( fileName != null ) blob = (LibGit2Sharp.Blob)commit[fileName].Target;
+        return true;
     }
 
     /// <summary>

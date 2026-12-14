@@ -1,4 +1,5 @@
 using CK.Core;
+using CK.Packaging.Abstractions;
 using CKli.BranchModel.Plugin;
 using CKli.Core;
 using CKli.ShallowSolution.Plugin;
@@ -170,8 +171,8 @@ public sealed partial class BuildPlugin
 
     // Writes the upgrades: the participants come upstream first (Upgrades is ordered by the solutions'
     // OrderedIndex). Everything here is repo-local.
-    // The "$configurator":Version of the root ckonf.json of the pivots is written too, in the same commit as the
-    // package versions, also when no package moves (see UpdateConfiguratorKey).
+    // The "$configurator":Version of the root configuration file (CKonfFile) of the pivots is written too, in the same
+    // commit as the package versions, also when no package moves (see UpdateConfiguratorKey).
     bool Apply( IActivityMonitor monitor, CKliEnv context, UpgradeMap map, BranchName branchName, bool allowDowngrade )
     {
         var keyUpdates = GetConfiguratorKeyUpdates( monitor, map, branchName );
@@ -239,9 +240,9 @@ public sealed partial class BuildPlugin
         return true;
     }
 
-    // The pivots whose root ckonf.json "$configurator" designates a World Reference and doesn't name the profile chosen
-    // for it. The content is the one that has been analyzed: the "dev/" branch, the branch, or the commit the branch
-    // will be created at.
+    // The pivots whose root configuration file's "$configurator" designates a World Reference and doesn't name the
+    // profile chosen for it. The content is the one that has been analyzed: the "dev/" branch, the branch, or the
+    // commit the branch will be created at. A repository that has both a ckonf.jsonc and a ckonf.json is an error.
     HashSet<Repo>? GetConfiguratorKeyUpdates( IActivityMonitor monitor, UpgradeMap map, BranchName branchName )
     {
         var result = new HashSet<Repo>();
@@ -253,8 +254,9 @@ public sealed partial class BuildPlugin
             var b = s.BranchInfo.Branches[branchName.Index];
             var commit = b.GitDevBranch?.Tip ?? b.GitBranch?.Tip ?? b.GetStartCommit( monitor );
             if( commit == null ) return null;
-            if( commit[ConfiguratorKey.FileName]?.Target is not LibGit2Sharp.Blob blob ) continue;
-            if( GetConfiguratorKeyUpdate( monitor, map, s.Repo, ReadBlob( blob ) ) != null )
+            if( !TryGetConfiguratorFile( monitor, s.Repo, commit, out var fileName, out var blob ) ) return null;
+            if( blob == null ) continue;
+            if( GetConfiguratorKeyUpdate( monitor, map, s.Repo, fileName!, ReadBlob( blob ) ) != null )
             {
                 result.Add( s.Repo );
             }
@@ -281,37 +283,42 @@ public sealed partial class BuildPlugin
             b.EnsureDevBranch();
             if( !s.Repo.GitRepository.Checkout( monitor, b.GitDevBranch ) ) return false;
             if( !UpdateConfiguratorKey( monitor, map, s.Repo ) ) return false;
-            if( !b.Commit( monitor, $"chore: the \"$configurator\" of {ConfiguratorKey.FileName} names the aligned profile." ) ) return false;
+            if( !b.Commit( monitor, $"chore: the \"$configurator\" of {CKonfFile.FileName} names the aligned profile." ) ) return false;
         }
         if( keyUpdates.Count > 0 && context.Screen is not JsonScreen )
         {
-            context.Screen.Display( context.Screen.ScreenType.Text( $"Updated the \"$configurator\" Version of {ConfiguratorKey.FileName} in {keyUpdates.Count} repositories on '{branchName.DevName}'." ) );
+            context.Screen.Display( context.Screen.ScreenType.Text( $"Updated the \"$configurator\" Version of {CKonfFile.FileName} in {keyUpdates.Count} repositories on '{branchName.DevName}'." ) );
         }
         return true;
     }
 
-    // Updates the working folder's ckonf.json of a repository (checked out on the "dev/" branch).
+    // Updates the working folder's configuration file of a repository (checked out on the "dev/" branch). A writer
+    // moves the file (CKonfFile.Write): a ckonf.json is rewritten as a ckonf.jsonc, the commit renames it.
     static bool UpdateConfiguratorKey( IActivityMonitor monitor, UpgradeMap map, Repo repo )
     {
-        var path = repo.WorkingFolder.AppendPart( ConfiguratorKey.FileName );
         try
         {
-            if( !System.IO.File.Exists( path ) ) return true;
+            if( !CKonfFile.TryFind( repo.WorkingFolder, out var path, out var error ) )
+            {
+                monitor.Error( $"Repository '{repo.DisplayPath}': {error}" );
+                return false;
+            }
+            if( path == null ) return true;
             var content = System.IO.File.ReadAllBytes( path );
-            var updated = GetConfiguratorKeyUpdate( monitor, map, repo, content );
-            if( updated != null ) System.IO.File.WriteAllBytes( path, updated );
+            var updated = GetConfiguratorKeyUpdate( monitor, map, repo, System.IO.Path.GetFileName( path ), content );
+            if( updated != null ) CKonfFile.Write( repo.WorkingFolder, updated );
             return true;
         }
         catch( Exception ex )
         {
-            monitor.Error( $"While updating '{path}'.", ex );
+            monitor.Error( $"While updating the {CKonfFile.FileName} of '{repo.DisplayPath}'.", ex );
             return false;
         }
     }
 
-    // A1: the "$configurator":Version of a ckonf.json whose World is a World Reference names the profile chosen for
-    // that reference. Returns the new content when it must change, null otherwise.
-    static byte[]? GetConfiguratorKeyUpdate( IActivityMonitor monitor, UpgradeMap map, Repo repo, byte[] content )
+    // A1: the "$configurator":Version of a configuration file whose World is a World Reference names the profile
+    // chosen for that reference. Returns the new content when it must change, null otherwise.
+    static byte[]? GetConfiguratorKeyUpdate( IActivityMonitor monitor, UpgradeMap map, Repo repo, string fileName, byte[] content )
     {
         var key = ConfiguratorKey.Read( content );
         if( key == null ) return null;
@@ -320,7 +327,7 @@ public sealed partial class BuildPlugin
             if( !key.Designates( r ) ) continue;
             var version = p.Version.ToString();
             if( key.Version == version ) return null;
-            monitor.Info( $"'{repo.DisplayPath}/{ConfiguratorKey.FileName}': \"$configurator\" Version '{version}'{(key.Version != null ? $" (was '{key.Version}')" : "")}." );
+            monitor.Info( $"'{repo.DisplayPath}/{fileName}': \"$configurator\" Version '{version}'{(key.Version != null ? $" (was '{key.Version}')" : "")}." );
             return key.SetVersion( content, version );
         }
         return null;
