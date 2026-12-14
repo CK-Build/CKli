@@ -27,7 +27,10 @@ namespace CKli.ShallowSolution.Plugin;
 /// package whose version differs between the two sides is set to its resolved version in all the project files
 /// of the solution of both sides (a text edit of the attribute value: nothing else in the files changes). These
 /// are the projects of the ".slnx" and their "Directory.*.props" (CommonSolution.LoadAllProjectFiles): a project
-/// file that is not in the solution, a template for instance, is neither read nor rewritten. The two aligned trees
+/// file that is not in the solution, a template for instance, is neither read nor rewritten. Neither is the project
+/// file of a Roslyn component (&lt;IsRoslynComponent&gt;true&lt;/IsRoslynComponent&gt;): it has no dependency for CKli
+/// and pins the versions it is built against, which may differ from the rest of the solution. A conflict in it is a
+/// real conflict. The two aligned trees
 /// are then merged by git, renames included: the version lines have been changed the same way on both sides and
 /// don't conflict anymore, so any conflict that remains is a real one. The merge commit (or the merge left in
 /// progress) has the aligned merge's tree and the two original commits as its parents.
@@ -153,8 +156,8 @@ public static partial class PackageVersionMerge
 
     sealed record ProjectFile( string Path, FileKind Kind, string Text, bool HasBom, Mode Mode );
 
-    // The project files of the commit's solution (see CommonSolution.LoadAllProjectFiles): none when the commit has no
-    // solution or when it cannot be read.
+    // The project files of the commit's solution (see CommonSolution.LoadAllProjectFiles), without the Roslyn components:
+    // none when the commit has no solution or when it cannot be read.
     static List<ProjectFile> ReadSolutionFiles( IActivityMonitor monitor, GitRepository git, Commit commit )
     {
         var result = new List<ProjectFile>();
@@ -167,10 +170,12 @@ public static partial class PackageVersionMerge
             doc = XDocument.Load( stream );
         }
         if( doc.Root == null ) return result;
-        CommonSolution.LoadAllProjectFiles( monitor, files, doc.Root, LoadOptions.None, ( _, path, _ ) =>
+        CommonSolution.LoadAllProjectFiles( monitor, files, doc.Root, LoadOptions.None, ( _, path, project ) =>
         {
             var kind = GetFileKind( path.Path );
-            if( kind != FileKind.None && commit[path.Path] is { TargetType: TreeEntryTargetType.Blob } e )
+            if( kind != FileKind.None
+                && !(path.LastPart.EndsWith( ".csproj", StringComparison.OrdinalIgnoreCase ) && CommonSolution.IsRoslynComponent( project ))
+                && commit[path.Path] is { TargetType: TreeEntryTargetType.Blob } e )
             {
                 var text = ReadText( (Blob)e.Target, out bool hasBom );
                 result.Add( new ProjectFile( path.Path, kind, text, hasBom, e.Mode ) );

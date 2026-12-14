@@ -130,7 +130,13 @@ The references are collected while the files are loaded and consumed once every 
   a source generator) targets the compiler that runs it and pins the version of the compiler packages it is built
   against: its `<PackageReference>` are not even read, the ones it inherits from a `Directory.Build.props` don't
   count for it, they are not checked by the one version rule below and `MutableSolution.UpdatePackages` never updates
-  (nor saves) its file.
+  (nor saves) its file. `PackageVersionMerge` doesn't align it either, the real build doesn't record its packages
+  (see the ArtifactHandler plugin) and HotZone's `project move` leaves its references untouched.
+  **Under Central Package Management, pin with `VersionOverride`:** a `<PackageReference Include="..." />` without
+  version takes it from the `<PackageVersion>` of `Directory.Packages.props`, which is shared by the whole solution:
+  CKli consumes and updates that version for the regular projects, so the analyzer's version would move with it. A
+  `<PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="4.8.0" />` is the analyzer's own and,
+  like all its references, is ignored.
 - **A `<PackageReference Remove="A;B" />` of a project file removes the packages** from what was defined before it,
   like MSBuild (Conditions aside): the project's own previous references and all the ones it inherits. A
   `Directory.Build.props` reference is consumed only if at least one regular project inherits it and doesn't remove
@@ -230,7 +236,8 @@ two sides.
   references a package identifier in one version, so each side has one version per `(package, attribute)`, read
   from the project files of its solution: the `.slnx` projects and their `Directory.*.props`
   (`CommonSolution.LoadAllProjectFiles`). A project file that is not in the solution (a template whose references
-  are placeholders) is neither read nor rewritten. Every version that differs between the two sides is set, in the
+  are placeholders) is neither read nor rewritten, nor is the project file of a Roslyn component (it pins its own
+  versions: a conflict in it is a real one). Every version that differs between the two sides is set, in the
   solution's project files of **both** sides, to what the `IPackageVersionResolver` answers. Both aligned trees are
   committed as children of their original commit (so the merge base doesn't change) and merged by git: the version
   lines have been changed the same way on both sides and don't conflict, and since nothing is matched by path, a
