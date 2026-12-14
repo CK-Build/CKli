@@ -149,6 +149,39 @@ static class CommonSolution
     }
 
     /// <summary>
+    /// Handles an "Update" item (like &lt;PackageReference Update="..." /&gt;): it has no Include but an Update attribute.
+    /// <para>
+    /// An Update item changes the metadata of the items defined before it. One that changes no version (only metadata
+    /// like PrivateAssets) is skipped. One that changes the version of an inherited reference is an error: it would give
+    /// a package another version in one project only, and the version that the build must update would be in an item
+    /// that only exists by reference to another one.
+    /// </para>
+    /// </summary>
+    /// <param name="monitor">The monitor.</param>
+    /// <param name="sourceFilePath">The path to log on error.</param>
+    /// <param name="e">The item element.</param>
+    /// <param name="isUpdate">True if this is an Update item.</param>
+    /// <returns>True on success (not an Update item or one without version), false on error.</returns>
+    internal static bool CheckUpdateItem( IActivityMonitor monitor, string sourceFilePath, XElement e, out bool isUpdate )
+    {
+        isUpdate = e.Attribute( XNames.Update ) != null && e.Attribute( XNames.Include ) == null;
+        if( isUpdate
+            && (e.Attribute( XNames.Version ) != null || e.Attribute( XNames.VersionOverride ) != null
+                || e.Element( XNames.Version ) != null || e.Element( XNames.VersionOverride ) != null) )
+        {
+            monitor.Error( $"""
+                            Unsupported version in:
+                            {e}
+                            In file '{sourceFilePath}'.
+                            A <PackageReference Update="..." /> can only change metadata (like PrivateAssets), not the version: set the version
+                            where the package reference is included.
+                            """ );
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Reads a required Include="..." attribute of any XElement.
     /// </summary>
     /// <param name="monitor">The monitor.</param>

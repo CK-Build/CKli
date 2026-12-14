@@ -136,6 +136,10 @@ The references are collected while the files are loaded and consumed once every 
   `Directory.Build.props` reference is consumed only if at least one regular project inherits it and doesn't remove
   it. A Remove that removes nothing is a warning, not an error. In a `Directory.Build.props`, a Remove is ignored
   (with a warning).
+- **A `<PackageReference Update="..." />` can only change metadata.** One without version (`PrivateAssets`,
+  `IncludeAssets`...) is skipped. One with a `Version` or `VersionOverride` (attribute or element) is an **error**:
+  it would give the package another version in one project only, which the one version rule below refuses anyway,
+  and the version the build must update would be in an item that only exists by reference to another one.
 
 #### One version per package identifier, per repository
 
@@ -192,7 +196,7 @@ solution folders left empty are removed) and `AddProject` (in the solution folde
 `UpdatePackages(monitor, mapping, updated)` updates the package versions: it re-walks every project
 and `Directory.(Build|Packages).props` file via `CommonSolution.LoadAllProjectFiles` (this time with
 `LoadOptions.PreserveWhitespace`, to keep diffs minimal), rewrites each `<PackageReference>`'s `VersionOverride`
-and/or `Version` attribute (the Remove items and the project files of the Roslyn components are skipped, a
+and/or `Version` attribute (the Remove and Update items and the project files of the Roslyn components are skipped, a
 `Directory.Build.props` is updated even if every project removes one of its references) (and each `<PackageVersion>`'s `Version` attribute) using
 `IPackageMapping.TryGetMappedVersion`, and saves every touched document back with `XmlHelper.SafeSave` (which keeps the newline of the existing file: a
 file the repository stores with LF is not rewritten with CRLF on Windows). It then rewrites

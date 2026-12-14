@@ -249,7 +249,8 @@ public sealed class MutableSolution
     /// <para>
     /// A project that is a Roslyn component (&lt;IsRoslynComponent&gt;true&lt;/IsRoslynComponent&gt;) has no dependency:
     /// its file is not even saved. The &lt;PackageReference Remove="..." /&gt; items are ignored: the "Directory.Build.props"
-    /// that defines the removed reference is shared and is updated.
+    /// that defines the removed reference is shared and is updated. The &lt;PackageReference Update="..." /&gt; items are
+    /// ignored: they only change metadata (one that changes the version is rejected when the solution is read).
     /// </para>
     /// </summary>
     /// <param name="monitor">The monitor.</param>
@@ -324,7 +325,12 @@ public sealed class MutableSolution
             {
                 foreach( var e in projectRoot.Descendants( XNames.PackageReference ) )
                 {
-                    if( CommonSolution.IsRemoveItem( e, out _ ) ) continue;
+                    // The read (GitSolutionContent) rejects an Update item with a version: they only change metadata.
+                    if( CommonSolution.IsRemoveItem( e, out _ )
+                        || (e.Attribute( XNames.Update ) != null && e.Attribute( XNames.Include ) == null) )
+                    {
+                        continue;
+                    }
                     var name = CommonSolution.GetIncludedName( monitor, path, e, LogLevel.Warn );
                     if( name == null ) continue;
                     var mappingType = mapping.GetMappingType( name );

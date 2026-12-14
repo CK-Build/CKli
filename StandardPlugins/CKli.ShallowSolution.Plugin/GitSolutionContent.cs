@@ -232,6 +232,12 @@ public partial class GitSolutionContent
         {
             foreach( var e in project.Descendants( XNames.PackageReference ) )
             {
+                if( !CommonSolution.CheckUpdateItem( monitor, path, e, out var isUpdate ) )
+                {
+                    return false;
+                }
+                // An Update item without version only changes metadata.
+                if( isUpdate ) continue;
                 if( CommonSolution.IsRemoveItem( e, out var removed ) )
                 {
                     if( removes == null )
