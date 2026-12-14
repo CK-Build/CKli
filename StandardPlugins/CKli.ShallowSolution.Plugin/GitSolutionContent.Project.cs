@@ -33,6 +33,14 @@ public partial class GitSolutionContent
         public bool IsRoslynComponent { get; }
 
         /// <summary>
+        /// Gets whether a project file is a compiler (Roslyn) extension (see <see cref="IsRoslynComponent"/>), without any
+        /// solution: the build reads it from the projects that "dotnet package list" reports.
+        /// </summary>
+        /// <param name="projectRoot">The &lt;Project&gt; element of a ".csproj" file.</param>
+        /// <returns>True if this project is a Roslyn component.</returns>
+        public static bool IsRoslynComponentProject( XElement projectRoot ) => CommonSolution.IsRoslynComponent( projectRoot );
+
+        /// <summary>
         /// Gets the path to the ".csproj" file in the solution.
         /// </summary>
         public NormalizedPath Path => _path;

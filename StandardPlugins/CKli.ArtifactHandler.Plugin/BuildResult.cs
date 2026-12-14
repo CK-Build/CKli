@@ -177,6 +177,10 @@ public sealed partial class BuildResult
     /// <param name="buildInfo">A build info description (used by log).</param>
     /// <param name="packages">The set of incoming top level packages. Empty on error.</param>
     /// <param name="transitive">The packages a restore brings beyond the <paramref name="packages"/>. Empty on error.</param>
+    /// <param name="ignoreProject">
+    /// Optional predicate on the "path" of each project (as "dotnet package list" writes it: absolute): the packages of
+    /// an ignored project are skipped. The build ignores the Roslyn components that have no dependency for CKli.
+    /// </param>
     /// <returns>True on success, false on error.</returns>
     /// <remarks>
     /// Collecting the package dependencies can be done in multiple ways:
@@ -203,7 +207,8 @@ public sealed partial class BuildResult
                                             Repo repo,
                                             string buildInfo,
                                             out ImmutableArray<PackageInstance> packages,
-                                            out ImmutableArray<PackageInstance> transitive )
+                                            out ImmutableArray<PackageInstance> transitive,
+                                            Func<string, bool>? ignoreProject = null )
     {
         var stdOut = new StringBuilder();
         if( !repo.RunDotnet( monitor, "package list --include-transitive --format json --no-restore", stdOut, noLog: true ) )
@@ -211,7 +216,7 @@ public sealed partial class BuildResult
             packages = transitive = [];
             return false;
         }
-        return ReadConsumedPackages( monitor, stdOut.ToString(), buildInfo, out packages, out transitive );
+        return ReadConsumedPackages( monitor, stdOut.ToString(), buildInfo, out packages, out transitive, ignoreProject );
     }
 
     /// <summary>
@@ -225,12 +230,17 @@ public sealed partial class BuildResult
     /// The transitive package instances. Empty when the json has been obtained without
     /// '--include-transitive': the property is simply absent then.
     /// </param>
+    /// <param name="ignoreProject">
+    /// Optional predicate on the "path" of each project, as it appears in the json: the packages of an ignored project
+    /// are skipped (its top level and its transitive ones).
+    /// </param>
     /// <returns>True on success, false on error.</returns>
     public static bool ReadConsumedPackages( IActivityMonitor monitor,
                                              string jsonPackageList,
                                              object buildInfo,
                                              out ImmutableArray<PackageInstance> packages,
-                                             out ImmutableArray<PackageInstance> transitive )
+                                             out ImmutableArray<PackageInstance> transitive,
+                                             Func<string, bool>? ignoreProject = null )
     {
         try
         {
@@ -240,8 +250,8 @@ public sealed partial class BuildResult
                 packages = transitive = [];
                 return false;
             }
-            packages = ReadPackages( d, "topLevelPackages" );
-            transitive = ReadPackages( d, "transitivePackages" );
+            packages = ReadPackages( d, "topLevelPackages", ignoreProject );
+            transitive = ReadPackages( d, "transitivePackages", ignoreProject );
             return true;
         }
         catch( Exception ex )
@@ -279,13 +289,20 @@ public sealed partial class BuildResult
         // The SortedSet gives the strictly sorted, deduplicated array that BuildContentInfo requires: the
         // same package appears once per project and per target framework. An identifier CAN remain at two
         // versions (two target frameworks resolving differently); that is a valid PackageInstance ordering.
-        static ImmutableArray<PackageInstance> ReadPackages( JsonDocument d, string listName )
+        static ImmutableArray<PackageInstance> ReadPackages( JsonDocument d, string listName, Func<string, bool>? ignoreProject )
         {
             var result = new SortedSet<PackageInstance>();
             if( d.RootElement.TryGetProperty( "projects"u8, out var projects ) )
             {
                 foreach( var p in projects.EnumerateArray() )
                 {
+                    if( ignoreProject != null
+                        && p.TryGetProperty( "path"u8, out var ePath )
+                        && ePath.GetString() is string path
+                        && ignoreProject( path ) )
+                    {
+                        continue;
+                    }
                     if( p.TryGetProperty( "frameworks"u8, out var frameworks ) )
                     {
                         foreach( var f in frameworks.EnumerateArray() )

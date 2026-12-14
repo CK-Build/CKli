@@ -1,6 +1,7 @@
 using CK.Core;
 using CKli.ArtifactHandler.Plugin;
 using CKli.Core;
+using CKli.ShallowSolution.Plugin;
 using CKli.VersionTag.Plugin;
 
 using LibGit2Sharp;
@@ -147,6 +148,24 @@ public class RepoBuilder : RepoInfo
         _repositoryBuilder._shaTestRunCache.Add( monitor, commit.Tree.Sha );
     }
 
+    // Whether a project that "dotnet package list" reports (its absolute path) is a Roslyn component. This is read from
+    // the project file itself, not from the shallow read of the solution: a build doesn't require a ".slnx" (an old
+    // commit that is built again may have a ".sln") nor a solution that the shallow read accepts.
+    static bool IsRoslynComponent( string projectPath )
+    {
+        if( !projectPath.EndsWith( ".csproj", StringComparison.OrdinalIgnoreCase ) || !File.Exists( projectPath ) ) return false;
+        try
+        {
+            var root = XDocument.Load( projectPath ).Root;
+            return root != null && GitSolutionContent.Project.IsRoslynComponentProject( root );
+        }
+        catch
+        {
+            // The project has just been built: this can hardly happen, and the packages are then kept.
+            return false;
+        }
+    }
+
     /// <summary>
     /// Build, test, package and generate the optional Deployment assets of the repository.
     /// On success, the <see cref="BuildOutput"/> contains the consumed NuGet packages, the folder of the
@@ -200,13 +219,16 @@ public class RepoBuilder : RepoInfo
                 {
                     return output = hooked;
                 }
+                // The Roslyn components have no dependency for CKli (see GitSolutionContent.Project.IsRoslynComponent):
+                // "dotnet package list" sees their packages, they are skipped.
                 if( !DotNetBuildTestPack( monitor, buildInfo, runTest, outputPath, cancellation )
                     || cancellation.IsCancellationRequested
                     || !BuildResult.GetConsumedPackages( monitor,
                                                          Repo,
                                                          buildInfo.ToString(),
                                                          out var consumedPackages,
-                                                         out var transitivePackages ) )
+                                                         out var transitivePackages,
+                                                         IsRoslynComponent ) )
                 {
                     return null;
                 }

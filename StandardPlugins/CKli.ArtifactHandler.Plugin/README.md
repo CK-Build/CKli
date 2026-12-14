@@ -79,7 +79,7 @@ The text form is therefore a **stored format**, and it is a sequence of sections
 - `refs/tags/local/X.Y.Z` — a build that completed locally but wasn't (yet) published.
 - `refs/tags/vX.Y.Z` — a fully published version.
 
-`CommitBuilding()` performs the `building/` → `local/` tag transition once a build succeeds. `GetConsumedPackages(monitor, repo, buildInfo, out packages)` shells out to `dotnet package list --format json --no-restore` (deliberately chosen over parsing `project.assets.json` or using Buildalyzer — see the doc comment — for robustness across multi-project solutions) to discover the top-level NuGet dependencies a repository actually consumed for that build.
+`CommitBuilding()` performs the `building/` → `local/` tag transition once a build succeeds. `GetConsumedPackages(monitor, repo, buildInfo, out packages, out transitive, ignoreProject)` shells out to `dotnet package list --include-transitive --format json --no-restore` (deliberately chosen over parsing `project.assets.json` or using Buildalyzer — see the doc comment — for robustness across multi-project solutions) to discover the top-level NuGet dependencies a repository actually consumed for that build. The optional `ignoreProject` predicate receives the path of each project of the json: the build's `RepoBuilder` uses it to skip the Roslyn components (`<IsRoslynComponent>true</IsRoslynComponent>`), which have no dependency for CKli, like the shallow read of the solution.
 
 ### NuGet feed configuration — `NuGetFeed` / `NuGetFeedCredentials`
 
