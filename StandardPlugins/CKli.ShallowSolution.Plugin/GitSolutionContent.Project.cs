@@ -22,7 +22,15 @@ public partial class GitSolutionContent
             _path = path;
             _name = path.LastPart[0..^7];
             _root = root;
+            IsRoslynComponent = CommonSolution.IsRoslynComponent( root );
         }
+
+        /// <summary>
+        /// Gets whether this project is a compiler (Roslyn) extension: it has a &lt;IsRoslynComponent&gt;true&lt;/IsRoslynComponent&gt;
+        /// property. Such a project has no dependency for CKli: its &lt;PackageReference&gt; (and the ones it inherits
+        /// from the "Directory.Build.props") are ignored, they are not in <see cref="Consumed"/> and are never updated.
+        /// </summary>
+        public bool IsRoslynComponent { get; }
 
         /// <summary>
         /// Gets the path to the ".csproj" file in the solution.

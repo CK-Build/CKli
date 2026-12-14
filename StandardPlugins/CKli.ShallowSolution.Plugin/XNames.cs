@@ -16,6 +16,8 @@ public static class XNames
     public static readonly XName ProjectReference = XNamespace.None + "ProjectReference";
     public static readonly XName PropertyGroup = XNamespace.None + "PropertyGroup";
     public static readonly XName IsPackable = XNamespace.None + "IsPackable";
+    public static readonly XName IsRoslynComponent = XNamespace.None + "IsRoslynComponent";
+    public static readonly XName Remove = XNamespace.None + "Remove";
     public static XName Version => CKli.Core.XNames.Version;
     public static XName PackageVersion => CKli.Core.XNames.PackageVersion;
     public static XName PackageReference => CKli.Core.XNames.PackageReference;

@@ -114,13 +114,28 @@ actual solution walker:
 
 | Member | Meaning |
 |---|---|
-| `Projects` (`IReadOnlyList<Project>`) | One entry per `.csproj`. `Project.Path`, `Project.Name` (file name without `.csproj`), and `Project.IsPackable` (lazily read from `<PropertyGroup><IsPackable>`, `null` if absent). |
+| `Projects` (`IReadOnlyList<Project>`) | One entry per `.csproj`. `Project.Path`, `Project.Name` (file name without `.csproj`), and `Project.IsPackable` (lazily read from `<PropertyGroup><IsPackable>`, `null` if absent) and `Project.IsRoslynComponent` (`<PropertyGroup><IsRoslynComponent>true`, case insensitive). |
 | `Consumed` (`IReadOnlySet<PackageInstance>`) | Every package id + `SVersion` found across `<PackageReference>` (in `.csproj` and `Directory.Build.props`) and `<PackageVersion>` (in `Directory.Packages.props`, i.e. NuGet Central Package Management), and the `//ck-package Name@Version` directives of `Deployment/GenerateAssets.cs` (first class references: the packages the deployment adds to an App end up inside the published application). A `<PackageReference VersionOverride="...">` wins over its own `Version`; a `<PackageReference>` with neither attribute contributes nothing (its version is assumed centrally managed). **One version per package identifier** — see below. |
 | `ScriptConsumed` (`IReadOnlySet<PackageInstance>`) | The "second class" references: the `#:package Name@Version` directives of `Deployment/GenerateAssets.cs` (`GenerateAssetsScript`). A directive without version is centrally managed (skipped), a floating or invalid version is warned and skipped, a package of the solution itself is ignored (the script can only use a version that exists before the build). The one version per package identifier rule covers both sets. A `//ck-package` (a line comment: `dotnet` restores nothing for it) is not here but in `Consumed`; its version is required (a missing or invalid one is an error) and a package of the solution itself is an error. They order the builds and are upgraded with the projects, but the `HasUpdates` methods don't consider them: they never trigger a build. |
 | `HasUpdates(mapping)` | Whether any consumed package would change version under a single `IPackageMapping`. |
 | `HasScriptUpdates(mapping)` | Whether a `ScriptConsumed` package would change version: when the solution is built for another reason, the script update is one more change to commit. |
 | `HasUpdates(mapping, ref updates)` | Same, and collects the diffs into a `PackageMapper`. |
 | `HasUpdates(action, mappings...)` | Checks several mappings in priority order per package, invoking `action(package, newVersion, mappingIndex)` for each match. |
+
+#### Roslyn components and `<PackageReference Remove="..." />`
+
+The references are collected while the files are loaded and consumed once every project is known, in load order:
+
+- **A Roslyn component has no dependency.** A project with `<IsRoslynComponent>true</IsRoslynComponent>` (an analyzer,
+  a source generator) targets the compiler that runs it and pins the version of the compiler packages it is built
+  against: its `<PackageReference>` are not even read, the ones it inherits from a `Directory.Build.props` don't
+  count for it, they are not checked by the one version rule below and `MutableSolution.UpdatePackages` never updates
+  (nor saves) its file.
+- **A `<PackageReference Remove="A;B" />` of a project file removes the packages** from what was defined before it,
+  like MSBuild (Conditions aside): the project's own previous references and all the ones it inherits. A
+  `Directory.Build.props` reference is consumed only if at least one regular project inherits it and doesn't remove
+  it. A Remove that removes nothing is a warning, not an error. In a `Directory.Build.props`, a Remove is ignored
+  (with a warning).
 
 #### One version per package identifier, per repository
 
@@ -177,7 +192,8 @@ solution folders left empty are removed) and `AddProject` (in the solution folde
 `UpdatePackages(monitor, mapping, updated)` updates the package versions: it re-walks every project
 and `Directory.(Build|Packages).props` file via `CommonSolution.LoadAllProjectFiles` (this time with
 `LoadOptions.PreserveWhitespace`, to keep diffs minimal), rewrites each `<PackageReference>`'s `VersionOverride`
-and/or `Version` attribute (and each `<PackageVersion>`'s `Version` attribute) using
+and/or `Version` attribute (the Remove items and the project files of the Roslyn components are skipped, a
+`Directory.Build.props` is updated even if every project removes one of its references) (and each `<PackageVersion>`'s `Version` attribute) using
 `IPackageMapping.TryGetMappedVersion`, and saves every touched document back with `XmlHelper.SafeSave` (which keeps the newline of the existing file: a
 file the repository stores with LF is not rewritten with CRLF on Windows). It then rewrites
 the `#:package Name@Version` and `//ck-package Name@Version` lines of `Deployment/GenerateAssets.cs` the same way (a text

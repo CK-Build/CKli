@@ -21,6 +21,24 @@ public partial class GitSolutionContent
     // The version first met for each package identifier and the file that carries it: this is what
     // rejects a solution referencing one identifier in two versions. Only used while loading.
     readonly Dictionary<string, (SVersion Version, NormalizedPath Path)> _firstMet;
+    // The references read from the files, in load order, and the <PackageReference Remove="..." /> of the
+    // regular projects (the Roslyn components are not here). Only used while loading: a reference of a
+    // "Directory.Build.props" can only be resolved once every project that inherits it is known.
+    readonly List<LoadedReference> _loadedReferences;
+    readonly List<ProjectRemoves> _projectRemoves;
+
+    // A <PackageReference Include="..."/> or a <PackageVersion Include="..."/>. InheritedFrom is the folder of its
+    // "Directory.Build.props", null when it is from a project file or a "Directory.Packages.props".
+    sealed record LoadedReference( NormalizedPath Path, string PackageId, SVersion? Version, SVersion? VersionOverride, NormalizedPath? InheritedFrom );
+
+    // The packages removed by a regular project from what it inherits ("Removed") and, among them, the ones that
+    // removed none of its own previous references (they are expected to come from a "Directory.Build.props").
+    sealed class ProjectRemoves( Project project )
+    {
+        public Project Project { get; } = project;
+        public HashSet<string> Removed { get; } = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+        public List<string> NotOwn { get; } = new List<string>();
+    }
 
     /// <summary>
     /// Gets the projects.
@@ -32,6 +50,12 @@ public partial class GitSolutionContent
     /// and all "Directory.Build.props" (reachable from Projects), plus the "//ck-package Name@Version" directives of
     /// the "Deployment/GenerateAssets.cs" script (see <see cref="GenerateAssetsScript"/>): the packages that the
     /// deployment adds to an App are first class references.
+    /// <para>
+    /// A project that is a <see cref="Project.IsRoslynComponent"/> has no dependency: neither its own references nor the
+    /// ones it inherits from the "Directory.Build.props" are considered. A &lt;PackageReference Remove="..." /&gt;
+    /// of a project removes the package from what the project inherits: a reference of a "Directory.Build.props" is
+    /// consumed only if at least one regular project inherits it and doesn't remove it.
+    /// </para>
     /// </summary>
     public IReadOnlySet<PackageInstance> Consumed => _consumed;
 
@@ -116,6 +140,8 @@ public partial class GitSolutionContent
         _scriptConsumed = new HashSet<PackageInstance>();
         _projects = new List<Project>();
         _firstMet = new Dictionary<string, (SVersion, NormalizedPath)>( StringComparer.OrdinalIgnoreCase );
+        _loadedReferences = new List<LoadedReference>();
+        _projectRemoves = new List<ProjectRemoves>();
     }
 
     internal static GitSolutionContent? Create( IActivityMonitor monitor, INormalizedFileProvider files, XDocument doc )
@@ -131,6 +157,7 @@ public partial class GitSolutionContent
                                                    doc.Root!,
                                                    LoadOptions.None,
                                                    AddProjectFile )
+               && ResolveReferences( monitor )
                && ReadScriptPackages( monitor, files );
     }
 
@@ -169,47 +196,64 @@ public partial class GitSolutionContent
         } );
     }
 
+    // Only collects the references: ResolveReferences consumes them once every file is loaded.
     bool AddProjectFile( IActivityMonitor monitor, NormalizedPath path, XElement project )
     {
         if( path.LastPart.EndsWith( ".csproj", StringComparison.OrdinalIgnoreCase ) )
         {
-            _projects.Add( new Project( path, project ) );
-            if( !HandlePackageReferences( monitor, path, project ) )
+            var p = new Project( path, project );
+            _projects.Add( p );
+            // A Roslyn component has no dependency at all: its references are not even read.
+            if( p.IsRoslynComponent ) return true;
+            var removes = new ProjectRemoves( p );
+            _projectRemoves.Add( removes );
+            return HandlePackageReferences( monitor, path, project, removes );
+        }
+        if( path.LastPart.Equals( "Directory.Build.props", StringComparison.OrdinalIgnoreCase ) )
+        {
+            return HandlePackageReferences( monitor, path, project, null );
+        }
+        Throw.DebugAssert( path.LastPart.Equals( "Directory.Packages.props", StringComparison.OrdinalIgnoreCase ) );
+        foreach( var e in project.Descendants( XNames.PackageVersion ) )
+        {
+            var packageId = CommonSolution.GetIncludedName( monitor, path, e, CK.Core.LogLevel.Error );
+            if( packageId == null
+                || !CommonSolution.ReadVersionAttribute( monitor, path, e, XNames.Version, "Version", out var _, out var version ) )
             {
                 return false;
             }
-        }
-        else if( path.LastPart.Equals( "Directory.Build.props", StringComparison.OrdinalIgnoreCase ) )
-        {
-            if( !HandlePackageReferences( monitor, path, project ) )
-            {
-                return false;
-            }
-        }
-        else
-        {
-            Throw.DebugAssert( path.LastPart.Equals( "Directory.Packages.props", StringComparison.OrdinalIgnoreCase ) );
-            foreach( var e in project.Descendants( XNames.PackageVersion ) )
-            {
-                var packageId = CommonSolution.GetIncludedName( monitor, path, e, CK.Core.LogLevel.Error );
-                if( packageId == null
-                    || !CommonSolution.ReadVersionAttribute( monitor, path, e, XNames.Version, "Version", out var _, out var version ) )
-                {
-                    return false;
-                }
-                Throw.DebugAssert( version != null );
-                if( !AddConsumed( monitor, path, packageId, version ) )
-                {
-                    return false;
-                }
-            }
+            Throw.DebugAssert( version != null );
+            _loadedReferences.Add( new LoadedReference( path, packageId, version, null, null ) );
         }
         return true;
 
-        bool HandlePackageReferences( IActivityMonitor monitor, NormalizedPath path, XElement project )
+        // removes is null for a "Directory.Build.props".
+        bool HandlePackageReferences( IActivityMonitor monitor, NormalizedPath path, XElement project, ProjectRemoves? removes )
         {
             foreach( var e in project.Descendants( XNames.PackageReference ) )
             {
+                if( CommonSolution.IsRemoveItem( e, out var removed ) )
+                {
+                    if( removes == null )
+                    {
+                        monitor.Warn( $"""
+                                       Ignored '{e}' in '{path}'.
+                                       A <PackageReference Remove="..." /> is only handled in a project file.
+                                       """ );
+                        continue;
+                    }
+                    // Like MSBuild (Conditions aside), a Remove applies to what has been defined before it: the
+                    // previous references of the project itself and all the inherited ones.
+                    foreach( var removedId in removed )
+                    {
+                        removes.Removed.Add( removedId );
+                        if( _loadedReferences.RemoveAll( r => r.Path == path && r.PackageId.Equals( removedId, StringComparison.OrdinalIgnoreCase ) ) == 0 )
+                        {
+                            removes.NotOwn.Add( removedId );
+                        }
+                    }
+                    continue;
+                }
                 var packageId = CommonSolution.GetIncludedName( monitor, path, e, CK.Core.LogLevel.Error );
                 if( packageId == null )
                 {
@@ -219,28 +263,76 @@ public partial class GitSolutionContent
                 {
                     return false;
                 }
-                if( versionOverride != null )
-                {
-                    // A VersionOverride is exempt from the one version per identifier rule: under central
-                    // package management it exists precisely to differ from the declared <PackageVersion>,
-                    // and it is the only way to say so (a <PackageReference Version="..."/> alongside a
-                    // <PackageVersion> is the NuGet error NU1008). It is not recorded as the first met one
-                    // either: a later regular reference must be compared to the declaration, not to this.
-                    _consumed.Add( new PackageInstance( packageId, versionOverride ) );
-                    continue;
-                }
-                if( !CommonSolution.ReadVersionAttribute( monitor, path, e, XNames.Version, null, out var _, out var version ) )
+                SVersion? version = null;
+                if( versionOverride == null
+                    && !CommonSolution.ReadVersionAttribute( monitor, path, e, XNames.Version, null, out var _, out version ) )
                 {
                     return false;
                 }
-                // A <PackageReference> with neither attribute contributes nothing: its version is
-                // centrally managed and the <PackageVersion> declaration is what carries it.
-                if( version != null && !AddConsumed( monitor, path, packageId, version ) )
-                {
-                    return false;
-                }
+                // A reference with neither attribute is kept: it contributes nothing (its version is centrally
+                // managed and the <PackageVersion> declaration carries it) but a Remove can target it.
+                // The cast is required: a bare null would be implicitly converted to an empty NormalizedPath.
+                _loadedReferences.Add( new LoadedReference( path, packageId, version, versionOverride, removes == null ? path.RemoveLastPart() : (NormalizedPath?)null ) );
             }
             return true;
+        }
+    }
+
+    // Consumes the loaded references, in load order (the "first met" of a version conflict is the same as if they
+    // were consumed while loading).
+    bool ResolveReferences( IActivityMonitor monitor )
+    {
+        foreach( var p in _projectRemoves )
+        {
+            foreach( var packageId in p.NotOwn )
+            {
+                if( !_loadedReferences.Any( r => r.InheritedFrom is NormalizedPath folder
+                                                 && r.PackageId.Equals( packageId, StringComparison.OrdinalIgnoreCase )
+                                                 && Inherits( p.Project, folder ) ) )
+                {
+                    monitor.Warn( $"""
+                                   '<PackageReference Remove="{packageId}" />' in '{p.Project.Path}' removes nothing: no reference to '{packageId}' is defined before it
+                                   in the project or in a "Directory.Build.props" of its folders.
+                                   """ );
+                }
+            }
+        }
+        foreach( var r in _loadedReferences )
+        {
+            // A reference of a "Directory.Build.props" is consumed only if a regular project inherits it and
+            // doesn't remove it.
+            if( r.InheritedFrom is NormalizedPath folder
+                && !_projectRemoves.Any( p => Inherits( p.Project, folder ) && !p.Removed.Contains( r.PackageId ) ) )
+            {
+                continue;
+            }
+            if( r.VersionOverride != null )
+            {
+                // A VersionOverride is exempt from the one version per identifier rule: under central
+                // package management it exists precisely to differ from the declared <PackageVersion>,
+                // and it is the only way to say so (a <PackageReference Version="..."/> alongside a
+                // <PackageVersion> is the NuGet error NU1008). It is not recorded as the first met one
+                // either: a later regular reference must be compared to the declaration, not to this.
+                _consumed.Add( new PackageInstance( r.PackageId, r.VersionOverride ) );
+            }
+            else if( r.Version != null && !AddConsumed( monitor, r.Path, r.PackageId, r.Version ) )
+            {
+                return false;
+            }
+        }
+        _loadedReferences.Clear();
+        _projectRemoves.Clear();
+        return true;
+
+        // The "Directory.Build.props" of the folders from the project's one up to the root (excluded), exactly
+        // like CommonSolution.LoadAllProjectFiles loads them.
+        static bool Inherits( Project p, NormalizedPath folder )
+        {
+            for( var f = p.Path.RemoveLastPart(); !f.IsEmptyPath; f = f.RemoveLastPart() )
+            {
+                if( f.Equals( folder ) ) return true;
+            }
+            return false;
         }
     }
 

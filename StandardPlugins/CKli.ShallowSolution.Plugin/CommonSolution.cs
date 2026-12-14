@@ -2,6 +2,7 @@ using CK.Core;
 using Microsoft.Extensions.FileProviders;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Xml.Linq;
 
 namespace CKli.ShallowSolution.Plugin;
@@ -112,6 +113,40 @@ static class CommonSolution
 
     }
 
+
+    /// <summary>
+    /// Gets whether a project is a compiler (Roslyn) extension: it has a &lt;IsRoslynComponent&gt;true&lt;/IsRoslynComponent&gt;
+    /// property (case insensitive, like MSBuild). The package references of such a project are totally ignored: an
+    /// analyzer or a source generator targets the compiler that runs it, it pins the version of the compiler packages
+    /// it is built against, and these versions must never be aligned with (or upgraded like) the rest of the World.
+    /// </summary>
+    /// <param name="projectRoot">The &lt;Project&gt; element of a ".csproj" file.</param>
+    /// <returns>True if this project is a Roslyn component.</returns>
+    internal static bool IsRoslynComponent( XElement projectRoot )
+    {
+        return projectRoot.Elements( XNames.PropertyGroup )
+                          .SelectMany( g => g.Elements( XNames.IsRoslynComponent ) )
+                          .Any( e => e.Value.Trim().Equals( "true", StringComparison.OrdinalIgnoreCase ) );
+    }
+
+    /// <summary>
+    /// Gets whether an item is a "Remove" item (like &lt;PackageReference Remove="..." /&gt;): it has no Include
+    /// but a Remove attribute.
+    /// </summary>
+    /// <param name="e">The item element.</param>
+    /// <param name="removed">The non empty, semicolon separated, removed names.</param>
+    /// <returns>True if this is a Remove item.</returns>
+    internal static bool IsRemoveItem( XElement e, out string[] removed )
+    {
+        var a = e.Attribute( XNames.Remove );
+        if( a == null || e.Attribute( XNames.Include ) != null )
+        {
+            removed = [];
+            return false;
+        }
+        removed = a.Value.Split( ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries );
+        return true;
+    }
 
     /// <summary>
     /// Reads a required Include="..." attribute of any XElement.

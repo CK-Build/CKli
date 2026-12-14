@@ -246,6 +246,11 @@ public sealed class MutableSolution
     /// and any Directory.Packages.props or Directory.Build.props files from their folder to the solution root and updates
     /// the PackageVersion or PackageReference elements.
     /// </para>
+    /// <para>
+    /// A project that is a Roslyn component (&lt;IsRoslynComponent&gt;true&lt;/IsRoslynComponent&gt;) has no dependency:
+    /// its file is not even saved. The &lt;PackageReference Remove="..." /&gt; items are ignored: the "Directory.Build.props"
+    /// that defines the removed reference is shared and is updated.
+    /// </para>
     /// </summary>
     /// <param name="monitor">The monitor.</param>
     /// <param name="mapping">The packages mapping to apply.</param>
@@ -262,7 +267,11 @@ public sealed class MutableSolution
                                                      LoadOptions.PreserveWhitespace,
                                                      ( monitor, path, project ) =>
                                                      {
-                                                         projectFiles.Add( (path, project) );
+                                                         if( !path.LastPart.EndsWith( ".csproj", StringComparison.OrdinalIgnoreCase )
+                                                             || !CommonSolution.IsRoslynComponent( project ) )
+                                                         {
+                                                             projectFiles.Add( (path, project) );
+                                                         }
                                                          return true;
                                                      } ) )
             {
@@ -315,6 +324,7 @@ public sealed class MutableSolution
             {
                 foreach( var e in projectRoot.Descendants( XNames.PackageReference ) )
                 {
+                    if( CommonSolution.IsRemoveItem( e, out _ ) ) continue;
                     var name = CommonSolution.GetIncludedName( monitor, path, e, LogLevel.Warn );
                     if( name == null ) continue;
                     var mappingType = mapping.GetMappingType( name );
