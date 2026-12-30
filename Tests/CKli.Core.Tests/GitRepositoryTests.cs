@@ -3,6 +3,7 @@ using LibGit2Sharp;
 using NUnit.Framework;
 using Shouldly;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using static CK.Testing.MonitorTestHelper;
@@ -507,6 +508,58 @@ public partial class GitRepositoryTests
 
         // ...so that Bob can push.
         bob.PushBranch( TestHelper.Monitor, bobMaster, autoCreateRemoteBranch: false ).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// With alwaysAlign, the aligner is called without any conflict: what would be a fast-forward is a merge of the rewritten
+    /// sides, that has the two original commits as parents. The same content is still a fast-forward, without aligner.
+    /// </summary>
+    [Test]
+    public void always_align_calls_the_aligner_even_for_a_fast_forward()
+    {
+        var context = TestEnv.EnsureCleanFolder();
+        var remotes = TestEnv.OpenRemotes( "One" );
+        var path = context.CurrentDirectory.AppendPart( "Tim" );
+        using var tim = GitRepository.Clone( TestHelper.Monitor,
+                                             new GitRepositoryKey( context.SecretsStore, remotes.GetUriFor( "OneRepo" ), true ),
+                                             context.Committer,
+                                             path,
+                                             path.LastPart ).ShouldNotBeNull();
+        var target = tim.Repository.Head.Tip;
+        var empty = AddEmptyCommit( tim, "Same content." );
+        File.WriteAllText( tim.WorkingFolder.AppendPart( "Work.txt" ), "work" );
+        tim.Commit( TestHelper.Monitor, "Some work." ).ShouldBe( CommitResult.Committed );
+        var source = tim.Repository.Head.Tip;
+
+        int callCount = 0;
+        tim.PredictMerge( TestHelper.Monitor, target, source, Align, out _ ).ShouldBe( MergeOutcome.FastForward );
+        tim.PredictMerge( TestHelper.Monitor, target, empty, Align, out _, alwaysAlign: true ).ShouldBe( MergeOutcome.FastForward );
+        callCount.ShouldBe( 0 );
+
+        tim.PredictMerge( TestHelper.Monitor, target, source, Align, out _, out var predicted, alwaysAlign: true ).ShouldBe( MergeOutcome.Merge );
+        callCount.ShouldBe( 1 );
+        var c = tim.CreateMergeCommit( TestHelper.Monitor, target, source, "branch 'source'", Align, out _, alwaysAlign: true ).ShouldNotBeNull();
+        callCount.ShouldBe( 2 );
+        c.Parents.Select( p => p.Sha ).ShouldBe( [target.Sha, source.Sha] );
+        c.Tree.Sha.ShouldBe( predicted.ShouldNotBeNull().Sha );
+        c["Work.txt"].ShouldBeNull( "The aligner removed it from the merged side." );
+
+        bool Align( IActivityMonitor monitor,
+                    Commit ours,
+                    Commit theirs,
+                    IReadOnlyList<string> conflicts,
+                    bool mustResolveAll,
+                    out Commit oursAligned,
+                    out Commit theirsAligned )
+        {
+            ++callCount;
+            conflicts.ShouldBeEmpty();
+            oursAligned = ours;
+            var db = tim.Repository.ObjectDatabase;
+            var tree = db.CreateTree( TreeDefinition.From( theirs ).Remove( "Work.txt" ) );
+            theirsAligned = db.CreateCommit( theirs.Author, theirs.Committer, theirs.Message, tree, theirs.Parents, prettifyMessage: false );
+            return true;
+        }
     }
 
     static Commit AddEmptyCommit( GitRepository r, string message )
