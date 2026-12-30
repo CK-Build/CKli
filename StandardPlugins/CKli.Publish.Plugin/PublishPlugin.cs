@@ -413,7 +413,7 @@ public sealed class PublishPlugin : PrimaryPluginBase
                 {
                     var r = results[i].Repo.GitRepository;
                     var b = r.Repository.Branches[fixWorkflow.Targets[i].BranchName];
-                    if( b != null )
+                    if( b != null && LeaveFixBranch( monitor, r, b, branchModel.BranchNamespace.Root ) )
                     {
                         r.DeleteBranch( monitor, b, DeleteGitBranchMode.WithTrackedAndRemoteBranch );
                     }
@@ -421,6 +421,26 @@ public sealed class PublishPlugin : PrimaryPluginBase
             }
             FixWorkflow.DeleteCurrent( monitor, world );
             return stackPushed;
+        }
+
+        // Git cannot delete the checked out branch, and a fix is worked on in its checked out branch: the root's "dev/" branch
+        // (or the root when there's none) is checked out. Returns false when the "fix/" branch must be kept.
+        static bool LeaveFixBranch( IActivityMonitor monitor, GitRepository git, LibGit2Sharp.Branch fix, BranchName root )
+        {
+            if( !fix.IsCurrentRepositoryHead ) return true;
+            var target = git.Repository.Branches[root.DevName] ?? git.Repository.Branches[root.Name];
+            if( target != null && !git.GetSimpleStatusInfo().IsDirty && git.Checkout( monitor, target ) )
+            {
+                return true;
+            }
+            var reason = target == null
+                            ? $"there is no '{root.Name}' branch to check out"
+                            : $"'{target.FriendlyName}' cannot be checked out (the working folder may have uncommitted changes)";
+            monitor.Warn( $"""
+                The fix is published but its branch '{fix.FriendlyName}' is kept in '{git.DisplayPath}': {reason}.
+                Once another branch is checked out, '{fix.FriendlyName}' can be deleted (locally and from the remote).
+                """ );
+            return false;
         }
     }
 

@@ -113,7 +113,9 @@ version to fix, and demand a `--move-branch` whose move discards the fix.
 `fix build` only builds; `fix publish` builds and then publishes every target — pushing tags, packages,
 and hosted releases, and pushing the `fix/` branch itself. On success the `fix/` branches are deleted by
 default (the fix has fully landed, nothing more to track) and the persisted workflow is discarded,
-closing the operation. `--keep-branch` opts out of the branch cleanup. An interrupted publication keeps
+closing the operation. A repository whose `fix/` branch is checked out goes back to `dev/stable` (or to `stable` when
+there is no `dev/stable`) first; if its working folder has uncommitted changes, the `fix/` branch is kept with a
+warning. `--keep-branch` opts out of the branch cleanup. An interrupted publication keeps
 whatever it already pushed, so that a retry can finish it.
 
 A fix also invalidates whatever the World already published: a profile that carries a fixed version now

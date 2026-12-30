@@ -149,7 +149,7 @@ The roadmap doesn't need this: its `Synchronize` call (`BuildPlugin.RoadmapExecu
   version of every World package, conflict or not. When several repositories must be merged, the `HotGraph` is computed
   before the first merge: a merge left in progress would change what it reads.
 - **The fixes** (`FixMergeSource`). `fix/vX.Y` designates a `fix/` branch, published or not. `v1.2.4` designates a published
-  fix, because `fix publish` deletes the `fix/` branches from the remote. A version that is not behind the last stable one is
+  fix, because `fix publish` deletes the `fix/` branches. A version that is not behind the last stable one is
   refused: it is not a fix, `branch sync` propagates it. A fix is merged from a single repository, like `fix start`: the
   same version can exist in unrelated repositories. Its upstreams are the producers of the versions that it consumes (their
   `BuildContentInfo`) whose commit the target doesn't contain yet.
