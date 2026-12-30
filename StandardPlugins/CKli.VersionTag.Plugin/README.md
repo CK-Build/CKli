@@ -467,7 +467,9 @@ branch belongs to that branch.
   (`TagCommit.RecordedBranchName`, `RecordedDevBranchName`).
 - **An abandoned branch fake is removed by `ckli issue --fix`.** It is abandoned when its recorded branch is not in
   the branch model anymore (`branch discard`) AND no git branch has its name or its `dev/` name, locally or
-  as an `origin/` remote branch: as long as one exists, another clone may work on it and it is pending. The fix
+  as an `origin/` remote branch: as long as one exists, another clone may work on it and it is pending. It is not
+  abandoned either when another branch of the branch model contains it (a child opened on the branch, or `branch merge`):
+  it is the starting version of that branch. The fix
   destroys the `local/` versions based on it and deletes the tag, from the remote too when it has it (a `+invalid`
   can't cancel a `+fake`: `vX+invalid` cancels every `vX`, and `vX+fake+invalid` is not conformant). Its persistent
   deferred push is forgotten. A branch fake on which a published version is based (a version with its

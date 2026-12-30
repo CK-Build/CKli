@@ -15,6 +15,8 @@ public sealed partial class VersionTagPlugin
     // ("branch discard") and no git branch has its name or the name of its "dev/" branch, locally or on the
     // remote. A branch fake that doesn't record its branch (a lightweight one, created by hand) is never considered
     // abandoned: another clone may have its branch.
+    // A branch fake travels with its content: as long as a branch of the branch model contains it (a branch opened on
+    // the recorded one, or that merged it with "branch merge"), it is the base of this branch's versions.
     // An abandoned branch fake is removed only when no published version is based on it (a version produced on a
     // commit that contains it, with its Major.Minor.Patch): it is what makes these versions understandable. It is
     // then ignored (no tree contains it) and kept.
@@ -22,6 +24,11 @@ public sealed partial class VersionTagPlugin
     {
         if( info.BranchFakes.Count == 0 || info.HasTagConflicts ) return;
         var git = info.Repo.GitRepository.Repository;
+        var tips = _branchModel.Get( monitor, info.Repo ).Branches
+                               .SelectMany( b => new[] { b.GitBranch, b.GitDevBranch } )
+                               .Where( b => b != null )
+                               .Select( b => b!.Tip )
+                               .ToList();
         List<(TagCommit Fake, List<SVersion> LocalVersions)>? abandoned = null;
         foreach( var fake in info.BranchFakes )
         {
@@ -29,7 +36,8 @@ public sealed partial class VersionTagPlugin
             if( name == null
                 || _branchModel.BranchNamespace.Find( name ) != null
                 || BranchExists( git, name )
-                || BranchExists( git, fake.RecordedDevBranchName ) )
+                || BranchExists( git, fake.RecordedDevBranchName )
+                || tips.Any( tip => VersionTagInfo.IsAncestorOrSelf( git, fake.Commit, tip ) ) )
             {
                 continue;
             }
