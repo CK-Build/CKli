@@ -22,7 +22,8 @@ namespace CKli.Core;
 /// <param name="conflicts">The paths that conflict when merging the original commits.</param>
 /// <param name="mustResolveAll">
 /// True when the merge will be committed only if no conflict remains: an aligner that cannot resolve every one of
-/// the <paramref name="conflicts"/> can skip its work (and output the original commits).
+/// the <paramref name="conflicts"/> can skip its work (and output the original commits). This doesn't apply when there is
+/// no conflict: an aligner is then called because the merge asked for it ("alwaysAlign").
 /// </param>
 /// <param name="oursAligned">Outputs the commit to merge instead of <paramref name="ours"/>.</param>
 /// <param name="theirsAligned">Outputs the commit to merge instead of <paramref name="theirs"/>.</param>
@@ -48,14 +49,18 @@ public sealed partial class GitRepository
     /// <param name="other">The commit to merge.</param>
     /// <param name="aligner">The optional aligner of the two sides, called only when the merge conflicts.</param>
     /// <param name="conflicts">Outputs the paths that would be in conflict when the outcome is <see cref="MergeOutcome.Conflict"/>.</param>
+    /// <param name="alwaysAlign">
+    /// True to call the <paramref name="aligner"/> even if the merge doesn't conflict (see <see cref="CreateMergeCommit"/>).
+    /// </param>
     /// <returns>The outcome.</returns>
     public MergeOutcome PredictMerge( IActivityMonitor monitor,
                                       Commit target,
                                       Commit other,
                                       MergeSidesAligner? aligner,
-                                      out IReadOnlyList<string> conflicts )
+                                      out IReadOnlyList<string> conflicts,
+                                      bool alwaysAlign = false )
     {
-        return PredictMerge( monitor, target, other, aligner, out conflicts, out _ );
+        return PredictMerge( monitor, target, other, aligner, out conflicts, out _, alwaysAlign );
     }
 
     /// <summary>
@@ -73,14 +78,20 @@ public sealed partial class GitRepository
     /// <param name="aligner">The optional aligner of the two sides, called only when the merge conflicts.</param>
     /// <param name="conflicts">Outputs the paths that would be in conflict when the outcome is <see cref="MergeOutcome.Conflict"/>.</param>
     /// <param name="result">Outputs the resulting content, null for a <see cref="MergeOutcome.Conflict"/> or <see cref="MergeOutcome.Failed"/>.</param>
+    /// <param name="alwaysAlign">
+    /// True to call the <paramref name="aligner"/> even if the merge doesn't conflict (see <see cref="CreateMergeCommit"/>):
+    /// what would be a <see cref="MergeOutcome.FastForward"/> to a different content is then a <see cref="MergeOutcome.Merge"/>.
+    /// </param>
     /// <returns>The outcome.</returns>
     public MergeOutcome PredictMerge( IActivityMonitor monitor,
                                       Commit target,
                                       Commit other,
                                       MergeSidesAligner? aligner,
                                       out IReadOnlyList<string> conflicts,
-                                      out Tree? result )
+                                      out Tree? result,
+                                      bool alwaysAlign = false )
     {
+        Throw.CheckArgument( !alwaysAlign || aligner != null );
         conflicts = [];
         result = null;
         var kind = GetMergeKind( target, other, skipSameContent: true );
@@ -89,18 +100,19 @@ public sealed partial class GitRepository
             result = target.Tree;
             return kind;
         }
-        if( kind == MergeOutcome.FastForward )
+        bool sameContent = target.Tree.Sha == other.Tree.Sha;
+        if( kind == MergeOutcome.FastForward && (!alwaysAlign || sameContent) )
         {
             result = other.Tree;
             return kind;
         }
         // An empty merge commit for a tagged commit brought with the same content: nothing to compute.
-        if( target.Tree.Sha == other.Tree.Sha )
+        if( sameContent )
         {
             result = target.Tree;
             return MergeOutcome.Merge;
         }
-        var merge = MergeTrees( monitor, target, other, aligner, mustResolveAll: false );
+        var merge = MergeTrees( monitor, target, other, aligner, mustResolveAll: false, alwaysAlign );
         if( merge.Failed ) return MergeOutcome.Failed;
         conflicts = merge.Conflicts;
         if( conflicts.Count > 0 ) return MergeOutcome.Conflict;
@@ -119,16 +131,23 @@ public sealed partial class GitRepository
     /// <param name="theirsName">What is merged, for the merge commit message "Merged {theirsName}." ("branch 'X'" or "commit 'sha message'").</param>
     /// <param name="aligner">The optional aligner of the two sides, called only when the merge conflicts.</param>
     /// <param name="conflicts">Outputs the paths that are in conflict when null is returned and no error occurred.</param>
+    /// <param name="alwaysAlign">
+    /// True to call the <paramref name="aligner"/> even if the merge doesn't conflict: a clean merge can bring a content that
+    /// the aligner must rewrite. The merge commit is always created, even when <paramref name="ours"/> could be
+    /// fast-forwarded to <paramref name="theirs"/>.
+    /// </param>
     /// <returns>The merge commit or null if the merge conflicts (<paramref name="conflicts"/> is not empty) or on error (it is empty).</returns>
     public Commit? CreateMergeCommit( IActivityMonitor monitor,
                                       Commit ours,
                                       Commit theirs,
                                       string theirsName,
                                       MergeSidesAligner? aligner,
-                                      out IReadOnlyList<string> conflicts )
+                                      out IReadOnlyList<string> conflicts,
+                                      bool alwaysAlign = false )
     {
+        Throw.CheckArgument( !alwaysAlign || aligner != null );
         conflicts = [];
-        var merge = MergeTrees( monitor, ours, theirs, aligner, mustResolveAll: true );
+        var merge = MergeTrees( monitor, ours, theirs, aligner, mustResolveAll: true, alwaysAlign );
         if( merge.Failed ) return null;
         if( merge.Conflicts.Count > 0 )
         {
@@ -209,18 +228,21 @@ public sealed partial class GitRepository
         }
     }
 
-    // Merges the trees of the two commits, aligning the sides when they conflict and an aligner is available.
+    // Merges the trees of the two commits, aligning the sides when they conflict (or always, with alwaysAlign) and an
+    // aligner is available.
     (Tree? Tree, IReadOnlyList<string> Conflicts, bool Failed) MergeTrees( IActivityMonitor monitor,
                                                                           Commit ours,
                                                                           Commit theirs,
                                                                           MergeSidesAligner? aligner,
-                                                                          bool mustResolveAll )
+                                                                          bool mustResolveAll,
+                                                                          bool alwaysAlign )
     {
         var db = _git.ObjectDatabase;
         var merge = db.MergeCommits( ours, theirs, new MergeTreeOptions { SkipReuc = true } );
-        if( merge.Status == MergeTreeStatus.Conflicts && aligner != null )
+        bool hasConflicts = merge.Status == MergeTreeStatus.Conflicts;
+        if( aligner != null && (hasConflicts || alwaysAlign) )
         {
-            if( !aligner( monitor, ours, theirs, GetConflictPaths( merge ), mustResolveAll, out var oursAligned, out var theirsAligned ) )
+            if( !aligner( monitor, ours, theirs, hasConflicts ? GetConflictPaths( merge ) : [], mustResolveAll, out var oursAligned, out var theirsAligned ) )
             {
                 return (null, [], true);
             }

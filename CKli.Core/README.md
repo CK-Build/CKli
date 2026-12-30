@@ -520,7 +520,8 @@ trees (no branch moves until the caller decides):
   merge of the original commits and `git merge --abort` restores the branch. `PreparedMerge` describes it and
   displays the merges left in progress (or, for a dry run, the ones that would be).
 
-When the merge conflicts, a `MergeSidesAligner` may rewrite its two sides first: the rewritten commits are
+When the merge conflicts (or always, with `alwaysAlign`: a clean merge can also bring a content that must be rewritten,
+and a fast-forward is then a merge), a `MergeSidesAligner` may rewrite its two sides first: the rewritten commits are
 children of the originals (the merge base doesn't change) and only exist in the object database, and the merge
 that follows has the original commits as parents. This is how a plugin takes part in a merge without Core knowing
 what it aligns: `CKli.ShallowSolution.Plugin`'s `PackageVersionMerge.CreateAligner` aligns the package versions
