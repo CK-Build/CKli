@@ -129,6 +129,13 @@ published. See
 persisted workflow. It is a full abort, safe at any point before a `fix publish` has completed
 successfully.
 
+### Porting a fix
+
+A fix is isolated from the hot zone: `stable` doesn't contain it. `ckli branch merge v1.2.4` (or `fix/v1.2` when it is not
+published yet), run from the fixed repository, merges it into the checked out branch (or into the `--into` one), with the
+fixed upstreams that it consumes. The target keeps its own package versions and its next build produces its own version. See
+[Merging a branch](CKli.BranchModel.Plugin/README.md#merging-a-branch).
+
 ## How this relates to the regular (HotZone) workflow
 
 The two workflows partition the World's history: the regular workflow (`HotZone-Workflow.md`) owns

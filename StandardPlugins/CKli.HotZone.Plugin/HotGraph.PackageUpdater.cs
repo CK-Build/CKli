@@ -148,6 +148,14 @@ public sealed partial class HotGraph
                        ?? configured.GetMappedVersion( packageId, greatest )
                        ?? greatest;
             }
+
+            public bool TryGetWorldVersion( string packageId, out SVersion? version )
+            {
+                version = null;
+                if( alreadyBuilt.GetMappingType( packageId ) is PackageMappingType.None ) return false;
+                version = alreadyBuilt.GetMappedVersion( packageId, SVersion.ZeroVersion );
+                return true;
+            }
         }
 
         sealed class LastBuildVersionMapping : IPackageMapping

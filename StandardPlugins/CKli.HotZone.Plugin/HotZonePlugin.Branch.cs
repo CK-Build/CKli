@@ -7,7 +7,8 @@ using System.Collections.Generic;
 
 namespace CKli.HotZone.Plugin;
 
-// "ckli branch open", "ckli branch switch", "ckli branch sync", "ckli branch close" and "ckli branch list" are implemented
+// "ckli branch open", "ckli branch switch", "ckli branch sync", "ckli branch close" and "ckli branch list" (and "ckli branch
+// merge": see HotZonePlugin.BranchMerge.cs) are implemented
 // by the BranchModel plugin: they are handled here because the package versions that conflict when merging a branch's
 // link are resolved like a build of the branch would update them, and that needs the branch's HotGraph.
 public sealed partial class HotZonePlugin

@@ -47,10 +47,20 @@ public static partial class PackageVersionMerge
     /// A package version that has been aligned.
     /// </summary>
     /// <param name="PackageId">The package identifier.</param>
-    /// <param name="Ours">The version referenced by the branch that receives the merge.</param>
+    /// <param name="Ours">
+    /// The version referenced by the branch that receives the merge. Null when it doesn't reference the package (only
+    /// <see cref="CreateWorldAligner"/> aligns such a package).
+    /// </param>
     /// <param name="Theirs">The version referenced by the merged commit.</param>
     /// <param name="Resolved">The version both sides now reference.</param>
-    public readonly record struct AlignedVersion( string PackageId, SVersion Ours, SVersion Theirs, SVersion Resolved );
+    public readonly record struct AlignedVersion( string PackageId, SVersion? Ours, SVersion Theirs, SVersion Resolved )
+    {
+        /// <summary>
+        /// Returns "PackageId: Ours / Theirs => Resolved".
+        /// </summary>
+        /// <returns>A readable string.</returns>
+        public override string ToString() => $"{PackageId}: {Ours?.ToString() ?? "(none)"} / {Theirs} => {Resolved}";
+    }
 
     [GeneratedRegex( """<(?<e>PackageReference|PackageVersion)\b(?<a>[^>]*)>""" )]
     private static partial Regex ElementRegex();
@@ -106,6 +116,147 @@ public static partial class PackageVersionMerge
         }
     }
 
+    /// <summary>
+    /// Creates the <see cref="MergeSidesAligner"/> of a merge between two branches where neither one is the parent of the
+    /// other ("ckli branch merge"): the versions of the World's packages that the merged commit references can be versions
+    /// that the target branch must not reference, and git merges them without any conflict when only the merged side has
+    /// changed the reference. This aligner must be called even if the merge doesn't conflict (the "alwaysAlign" of
+    /// <see cref="GitRepository.CreateMergeCommit"/>).
+    /// <list type="bullet">
+    ///     <item>
+    ///     A World package that the two sides reference differently, or that only the merged side references, is set to
+    ///     the version of the target branch (<see cref="IPackageVersionResolver.TryGetWorldVersion"/>). When this branch has
+    ///     no usable version, its own reference wins.
+    ///     </item>
+    ///     <item>
+    ///     A World package that the target branch has removed since the merge base gets the version of the merge base:
+    ///     the removal is not in conflict with a version update.
+    ///     </item>
+    ///     <item>
+    ///     Any other package is merged by git. When the merge conflicts in a project file, it is resolved like
+    ///     <see cref="CreateAligner"/> does.
+    ///     </item>
+    /// </list>
+    /// </summary>
+    /// <param name="git">The repository.</param>
+    /// <param name="getResolver">
+    /// Provides the resolver of the target branch: called only if a reference differs. A null resolver (that must have
+    /// logged why) fails the merge.
+    /// </param>
+    /// <param name="onAligned">Optional callback that receives the package versions that have been aligned (never empty).</param>
+    /// <param name="onUnresolved">
+    /// Optional callback that receives the packages that only the merged side references and that have no version in the target branch
+    /// (never empty): the merge keeps the reference of the merged side. External packages are among them: the resolver doesn't
+    /// know them, nor a package that only the merged branch produces.
+    /// </param>
+    /// <returns>The aligner.</returns>
+    public static MergeSidesAligner CreateWorldAligner( GitRepository git,
+                                                        Func<IPackageVersionResolver?> getResolver,
+                                                        Action<IReadOnlyList<AlignedVersion>>? onAligned = null,
+                                                        Action<IReadOnlyList<PackageInstance>>? onUnresolved = null )
+    {
+        return Align;
+
+        bool Align( IActivityMonitor monitor,
+                    Commit ours,
+                    Commit theirs,
+                    IReadOnlyList<string> conflicts,
+                    bool mustResolveAll,
+                    out Commit oursAligned,
+                    out Commit theirsAligned )
+        {
+            oursAligned = ours;
+            theirsAligned = theirs;
+            if( mustResolveAll && conflicts.Any( p => GetFileKind( p ) == FileKind.None ) )
+            {
+                return true;
+            }
+            var oursFiles = ReadSolutionFiles( monitor, git, ours );
+            var theirsFiles = ReadSolutionFiles( monitor, git, theirs );
+            var oursVersions = ReadVersions( oursFiles );
+            var candidates = ReadVersions( theirsFiles ).Where( kv => !oursVersions.TryGetValue( kv.Key, out var o ) || o != kv.Value )
+                                                        .ToList();
+            if( candidates.Count == 0 ) return true;
+            var resolver = getResolver();
+            if( resolver == null )
+            {
+                monitor.Error( $"The package versions of '{git.DisplayPath}' cannot be aligned (see above)." );
+                return false;
+            }
+            bool withExternals = conflicts.Any( p => GetFileKind( p ) != FileKind.None );
+            Dictionary<(string Id, string Attribute), string>? baseVersions = null;
+            var target = new Dictionary<(string Id, string Attribute), string>( IdComparer.Instance );
+            var aligned = new List<AlignedVersion>();
+            var unresolved = new List<PackageInstance>();
+            foreach( var (key, t) in candidates )
+            {
+                if( !SVersion.TryParse( t, out var vT ) ) continue;
+                SVersion? vO = null;
+                if( oursVersions.TryGetValue( key, out var o ) && !SVersion.TryParse( o, out vO ) ) continue;
+                bool isWorld = resolver.TryGetWorldVersion( key.Id, out var resolved );
+                if( vO != null )
+                {
+                    resolved = isWorld
+                                ? resolved ?? vO
+                                : withExternals
+                                    ? resolver.Resolve( key.Id, vO, vT )
+                                    : null;
+                    if( resolved == null ) continue;
+                }
+                else
+                {
+                    baseVersions ??= ReadBaseVersions( monitor, git, ours, theirs );
+                    if( baseVersions.TryGetValue( key, out var b ) )
+                    {
+                        // Removed by ours: theirs has not changed it.
+                        if( isWorld ) target[key] = b;
+                        continue;
+                    }
+                    if( resolved == null )
+                    {
+                        if( !unresolved.Any( p => p.PackageId.Equals( key.Id, StringComparison.OrdinalIgnoreCase ) ) )
+                        {
+                            unresolved.Add( new PackageInstance( key.Id, vT ) );
+                        }
+                        continue;
+                    }
+                }
+                target[key] = resolved.ToString();
+                if( !aligned.Any( a => a.PackageId.Equals( key.Id, StringComparison.OrdinalIgnoreCase ) ) )
+                {
+                    aligned.Add( new AlignedVersion( key.Id, vO, vT, resolved ) );
+                }
+            }
+            if( target.Count > 0 )
+            {
+                (oursAligned, theirsAligned) = CreateAlignedCommits( git, ours, theirs, oursFiles, theirsFiles, target );
+            }
+            if( aligned.Count > 0 ) onAligned?.Invoke( aligned );
+            if( unresolved.Count > 0 ) onUnresolved?.Invoke( unresolved );
+            return true;
+        }
+
+        static Dictionary<(string Id, string Attribute), string> ReadBaseVersions( IActivityMonitor monitor, GitRepository git, Commit ours, Commit theirs )
+        {
+            var mergeBase = git.Repository.ObjectDatabase.FindMergeBase( ours, theirs );
+            return mergeBase == null
+                    ? new Dictionary<(string Id, string Attribute), string>( IdComparer.Instance )
+                    : ReadVersions( ReadSolutionFiles( monitor, git, mergeBase ) );
+        }
+    }
+
+    // The aligned commits are children of their original commit: the merge base stays the same.
+    static (Commit Ours, Commit Theirs) CreateAlignedCommits( GitRepository git,
+                                                              Commit ours,
+                                                              Commit theirs,
+                                                              List<ProjectFile> oursFiles,
+                                                              List<ProjectFile> theirsFiles,
+                                                              Dictionary<(string Id, string Attribute), string> target )
+    {
+        var db = git.Repository.ObjectDatabase;
+        return (db.CreateCommit( git.Committer, git.Committer, "Aligned package versions.", Align( db, ours.Tree, oursFiles, target ), [ours], prettifyMessage: false ),
+                db.CreateCommit( git.Committer, git.Committer, "Aligned package versions.", Align( db, theirs.Tree, theirsFiles, target ), [theirs], prettifyMessage: false ));
+    }
 
     // Aligns the package versions that differ between the two sides: the aligned commits are children of their original
     // commit (the merge base stays the same), or the original commits themselves when nothing differs.
@@ -117,7 +268,6 @@ public static partial class PackageVersionMerge
                                             out Commit oursAligned,
                                             out Commit theirsAligned )
     {
-        var db = git.Repository.ObjectDatabase;
         // The project files of each side are the ones of its solution: a repository can contain project files
         // that are not built (a template, for instance) and whose references mean nothing.
         var oursFiles = ReadSolutionFiles( monitor, git, ours );
@@ -148,8 +298,7 @@ public static partial class PackageVersionMerge
         }
         else
         {
-            oursAligned = db.CreateCommit( git.Committer, git.Committer, "Aligned package versions.", Align( db, ours.Tree, oursFiles, target ), [ours], prettifyMessage: false );
-            theirsAligned = db.CreateCommit( git.Committer, git.Committer, "Aligned package versions.", Align( db, theirs.Tree, theirsFiles, target ), [theirs], prettifyMessage: false );
+            (oursAligned, theirsAligned) = CreateAlignedCommits( git, ours, theirs, oursFiles, theirsFiles, target );
         }
         return alignedVersions;
     }

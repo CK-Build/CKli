@@ -61,7 +61,7 @@ public sealed partial class HotZonePlugin : IMergeAssistant
                                                       () => _resolverProvider( monitor, name ),
                                                       aligned => monitor.Info( $"""
                                                           Merging into '{targetName}' in '{repo.DisplayPath}' aligned {aligned.Count} package version(s):
-                                                          {aligned.Select( a => $"{a.PackageId}: {a.Ours} / {a.Theirs} => {a.Resolved}" ).Concatenate( Environment.NewLine )}
+                                                          {aligned.Select( a => a.ToString() ).Concatenate( Environment.NewLine )}
                                                           """ ) );
         }
 

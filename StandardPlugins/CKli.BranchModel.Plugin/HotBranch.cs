@@ -474,20 +474,110 @@ public sealed class HotBranch
         return PredictMergeInto( monitor, target.Tip, closest.BranchName.DevName, tip, $"branch '{_name.Name}'", versionResolver, out conflict );
     }
 
+    /// <summary>
+    /// Merges a <paramref name="source"/> that is not propagated by a link into the "dev/" branch of this branch ("ckli
+    /// branch merge"). This branch is created if it doesn't exist (see <see cref="EnsureExists"/>) and is first synchronized
+    /// with its remote origin counterparts. Nothing is done when this branch already contains the source.
+    /// <para>
+    /// Unlike <see cref="Synchronize"/> and <see cref="Close"/>, the references to the World's packages are always aligned on
+    /// this branch, even when the merge doesn't conflict (see <see cref="PackageVersionMerge.CreateWorldAligner"/>): the
+    /// source can reference versions that this branch must not reference. The merge is therefore a merge commit even
+    /// when a fast-forward is possible.
+    /// </para>
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="source">What must be merged.</param>
+    /// <param name="versionResolver">Provider of the resolver of this branch's package versions.</param>
+    /// <param name="onPreparedMerge">
+    /// Not null to leave the merge in progress in the working folder when it conflicts (see <see cref="Synchronize"/>).
+    /// </param>
+    /// <returns>True on success, false on error.</returns>
+    public bool MergeFrom( IActivityMonitor monitor,
+                           MergeSource source,
+                           Func<IActivityMonitor, IPackageVersionResolver?> versionResolver,
+                           Action<PreparedMerge>? onPreparedMerge = null )
+    {
+        if( !EnsureExists( monitor ) || !Synchronize( monitor, BranchLinkType.Manual ) ) return false;
+        if( IsMerged( source.Commit, (_gitDevBranch ?? GitBranch!).Tip ) ) return true;
+        var dev = EnsureDevBranch();
+        return MergeInto( monitor, ref dev, source.Branch, source.Commit, versionResolver, onPreparedMerge, source.Name )
+               && Refresh( monitor );
+    }
+
+    /// <summary>
+    /// Predicts what <see cref="MergeFrom"/> would do, without changing anything. As for <see cref="PredictSynchronize"/>, the
+    /// merges of the remote branches are not predicted.
+    /// </summary>
+    /// <param name="monitor">The monitor to use.</param>
+    /// <param name="source">What must be merged.</param>
+    /// <param name="versionResolver">Provider of the resolver of this branch's package versions.</param>
+    /// <param name="conflict">Outputs the merge that would be left in progress when the outcome is <see cref="MergeOutcome.Conflict"/>.</param>
+    /// <returns>What the merge would do.</returns>
+    public MergeOutcome PredictMergeFrom( IActivityMonitor monitor,
+                                          MergeSource source,
+                                          Func<IActivityMonitor, IPackageVersionResolver?> versionResolver,
+                                          out PreparedMerge? conflict )
+    {
+        conflict = null;
+        var tip = GetTipOrStartCommit( monitor );
+        return tip == null
+                ? MergeOutcome.Failed
+                : PredictMergeInto( monitor, tip, _gitDevBranch?.FriendlyName ?? _name.DevName, source.Commit, source.Name, versionResolver, out conflict, alignWorld: true );
+    }
+
+    // The commit that receives a merge: the "dev/" branch's tip when it exists, the branch's one otherwise. A branch that
+    // doesn't exist is considered at the commit it would be created at.
+    internal Commit? GetTipOrStartCommit( IActivityMonitor monitor ) => Exists ? (_gitDevBranch ?? GitBranch).Tip : GetStartCommit( monitor );
+
+    internal bool IsMerged( Commit commit, Commit tip )
+    {
+        return Repo.GitRepository.Repository.ObjectDatabase.CalculateHistoryDivergence( commit, tip ).AheadBy is 0;
+    }
+
+    // A clean merge can also bring references that no version of this branch can replace (only a package that the source is
+    // the only one to produce, or an external package): the ones that are versions of a branch that this one must
+    // not reference are signaled.
+    void WarnUnresolved( IActivityMonitor monitor, string otherName, IReadOnlyList<PackageInstance> unresolved )
+    {
+        var leaks = unresolved.Where( p => _info.Namespace.Find( p.Version ) is { } b && b != _name && !b.HasChild( _name ) ).ToList();
+        if( leaks.Count > 0 )
+        {
+            monitor.Warn( $"""
+                Merging {otherName} into '{_name.DevName}' in '{Repo.DisplayPath}' keeps {leaks.Count} package version(s) that '{_name.Name}' doesn't have yet:
+                {leaks.Select( p => p.ToString() ).Concatenate( Environment.NewLine )}
+                Build '{_name.Name}' with the repositories that produce them.
+                """ );
+        }
+    }
+
+    // The aligner of the merges of this branch. With alignWorld, it must always be called.
+    MergeSidesAligner CreateAligner( IActivityMonitor monitor,
+                                     string otherName,
+                                     Func<IActivityMonitor, IPackageVersionResolver?> versionResolver,
+                                     bool alignWorld,
+                                     Action<IReadOnlyList<PackageVersionMerge.AlignedVersion>>? onAligned = null )
+    {
+        var git = Repo.GitRepository;
+        return alignWorld
+                ? PackageVersionMerge.CreateWorldAligner( git, () => versionResolver( monitor ), onAligned, u => WarnUnresolved( monitor, otherName, u ) )
+                : PackageVersionMerge.CreateAligner( git, () => versionResolver( monitor ), onAligned );
+    }
+
     MergeOutcome PredictMergeInto( IActivityMonitor monitor,
                                    Commit targetTip,
                                    string targetName,
                                    Commit other,
                                    string otherName,
                                    Func<IActivityMonitor, IPackageVersionResolver?>? versionResolver,
-                                   out PreparedMerge? conflict )
+                                   out PreparedMerge? conflict,
+                                   bool alignWorld = false )
     {
         conflict = null;
         var git = Repo.GitRepository;
         var aligner = versionResolver != null
-                        ? PackageVersionMerge.CreateAligner( git, () => versionResolver( monitor ) )
+                        ? CreateAligner( monitor, otherName, versionResolver, alignWorld )
                         : null;
-        var outcome = git.PredictMerge( monitor, targetTip, other, aligner, out var conflicts );
+        var outcome = git.PredictMerge( monitor, targetTip, other, aligner, out var conflicts, alwaysAlign: alignWorld );
         if( outcome == MergeOutcome.Conflict )
         {
             conflict = new PreparedMerge( Repo, targetName, otherName, conflicts );
@@ -685,17 +775,21 @@ public sealed class HotBranch
     // conflict: with a resolver, they are aligned (see PackageVersionMerge) and, when other conflicts remain, the merge
     // can be left in progress in the working folder. When "otherBranch" is not null, it is the branch whose tip is
     // "other": it names the merge and a checked out and dirty one is refused.
+    // When "worldMergeName" is not null, it names the merge and the references to the World's packages are always
+    // aligned (see MergeFrom).
     bool MergeInto( IActivityMonitor monitor,
                     ref Branch target,
                     Branch? otherBranch,
                     Commit other,
                     Func<IActivityMonitor, IPackageVersionResolver?>? versionResolver,
-                    Action<PreparedMerge>? onPreparedMerge )
+                    Action<PreparedMerge>? onPreparedMerge,
+                    string? worldMergeName = null )
     {
+        bool alignWorld = worldMergeName != null;
         var git = Repo.GitRepository;
         var d = git.Repository.ObjectDatabase.CalculateHistoryDivergence( other, target.Tip );
         if( d.AheadBy is 0 ) return true;
-        if( versionResolver == null || d.BehindBy is 0 || target.Tip.Tree.Sha == other.Tree.Sha )
+        if( versionResolver == null || (d.BehindBy is 0 && !alignWorld) || target.Tip.Tree.Sha == other.Tree.Sha )
         {
             return otherBranch != null
                     ? git.MergeBranchContent( monitor, ref target, otherBranch )
@@ -705,16 +799,18 @@ public sealed class HotBranch
         {
             return false;
         }
-        var otherName = otherBranch != null
-                            ? $"branch '{otherBranch.FriendlyName}'"
-                            : $"commit '{other.Sha.AsSpan( 0, 7 )} {other.MessageShort}'";
+        var otherName = worldMergeName
+                        ?? (otherBranch != null
+                                ? $"branch '{otherBranch.FriendlyName}'"
+                                : $"commit '{other.Sha.AsSpan( 0, 7 )} {other.MessageShort}'");
         var aligned = new List<PackageVersionMerge.AlignedVersion>();
         var merge = git.CreateMergeCommit( monitor,
                                            target.Tip,
                                            other,
                                            otherName,
-                                           PackageVersionMerge.CreateAligner( git, () => versionResolver( monitor ), aligned.AddRange ),
-                                           out var conflicts );
+                                           CreateAligner( monitor, otherName, versionResolver, alignWorld, aligned.AddRange ),
+                                           out var conflicts,
+                                           alwaysAlign: alignWorld );
         if( merge == null )
         {
             if( conflicts.Count > 0 )
@@ -728,7 +824,7 @@ public sealed class HotBranch
                 // Nothing is merged until the person commits the merge: this fails either way.
                 if( onPreparedMerge != null )
                 {
-                    PrepareMerge( monitor, target, other, otherName, versionResolver, onPreparedMerge );
+                    PrepareMerge( monitor, target, other, otherName, versionResolver, onPreparedMerge, alignWorld );
                 }
             }
             return false;
@@ -737,7 +833,7 @@ public sealed class HotBranch
         {
             monitor.Info( $"""
                 Merging {otherName} into '{target.FriendlyName}' in '{Repo.DisplayPath}' aligned {aligned.Count} package version(s):
-                {aligned.Select( a => $"{a.PackageId}: {a.Ours} / {a.Theirs} => {a.Resolved}" ).Concatenate( Environment.NewLine )}
+                {aligned.Select( a => a.ToString() ).Concatenate( Environment.NewLine )}
                 """ );
         }
         // The merge commit is created in the object database: the target branch is fast-forwarded to it, which is
@@ -753,7 +849,8 @@ public sealed class HotBranch
                        Commit other,
                        string otherName,
                        Func<IActivityMonitor, IPackageVersionResolver?> versionResolver,
-                       Action<PreparedMerge> onPreparedMerge )
+                       Action<PreparedMerge> onPreparedMerge,
+                       bool alignWorld )
     {
         var git = Repo.GitRepository;
         if( !target.IsCurrentRepositoryHead )
@@ -762,7 +859,7 @@ public sealed class HotBranch
             monitor.Info( $"'{target.FriendlyName}' is checked out in '{Repo.DisplayPath}' to resolve its conflicts." );
             target = git.Repository.Branches[target.FriendlyName];
         }
-        if( git.PrepareMerge( monitor, target, other, otherName, PackageVersionMerge.CreateAligner( git, () => versionResolver( monitor ) ), out var conflicts ) )
+        if( git.PrepareMerge( monitor, target, other, otherName, CreateAligner( monitor, otherName, versionResolver, alignWorld ), out var conflicts ) )
         {
             monitor.Info( $"""
                 Merging {otherName} into '{target.FriendlyName}' in '{Repo.DisplayPath}' conflicts beyond the package versions.

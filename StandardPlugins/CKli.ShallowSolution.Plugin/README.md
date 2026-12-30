@@ -255,6 +255,12 @@ two sides.
   have logged why) aligns nothing: the package versions conflict too. `onAligned` receives the versions that have
   been aligned. `CKli.HotZone.Plugin` provides the resolver from the branch's `HotGraph`.
 
+`PackageVersionMerge.CreateWorldAligner(git, getResolver, onAligned, onUnresolved)` is the aligner of a merge that no link
+propagates (`ckli branch merge`), always called (`alwaysAlign`): the references to the World's packages
+(`IPackageVersionResolver.TryGetWorldVersion`) are set to the versions of the branch that receives the merge, whatever the
+merged side references and even when nothing conflicts. The other packages are aligned as above, only when they conflict.
+`onUnresolved` receives the merged side's versions that the resolver doesn't know.
+
 ### Package mappings: `IPackageMapping`, `PackageMapper`, `BrutalPackageMapper`, `PackageBounds`
 
 ```csharp

@@ -89,6 +89,14 @@ main-line tier, or another exploratory branch — and can nest arbitrarily deep,
 than a line. Two exploratory branches sharing the same parent are genuine siblings: neither is an
 ancestor of the other, and a package built on one cannot depend on a package built on the other.
 
+### Merging "unrelated" branches
+
+The work flows along the tree: a parent into its children (`branch sync`), a branch into its parent (`branch close`).
+`branch merge` merges a branch into any other one that is not its child, once and without recording any link: an `explo/`
+branch into its sibling or into a prerelease branch for instance. It preserves the invariant below: the target
+receives the work, never the versions of the source. See
+[Merging a branch](CKli.BranchModel.Plugin/README.md#merging-a-branch).
+
 ## The core correctness invariant
 
 For any package `A` produced by CKli, and any package `B` that `A` depends on (a `<PackageReference>`

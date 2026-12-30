@@ -22,9 +22,9 @@ concept instead of an implicit assumption:
 - For every repository it resolves this abstract namespace against the actual Git branches
   (`HotBranch`), tracking each branch's optional `dev/` branch and any desynchronization between
   the two.
-- It exposes the `branch open`, `branch close`, `branch discard`, `branch switch`, `branch sync` and `commit`
-  commands used to open/retire pre-release lines, move the working folder around, and re-propagate
-  changes.
+- It exposes the `branch open`, `branch close`, `branch discard`, `branch switch`, `branch sync`, `branch merge`
+  and `commit` commands used to open/retire pre-release lines, move the working folder around, re-propagate
+  changes and merge a branch into one that is not its child.
 - It detects and (mostly) auto-fixes branch-related problems through the `ckli issue` machinery
   (missing root branch, orphan `dev/` branches, desynchronized/unrelated branches...), and exposes
   a `ContentIssue` event other plugins use to piggy-back their own per-branch content checks
@@ -235,6 +235,9 @@ The relationship between a `GitBranch` and its `GitDevBranch` is captured by an 
   branch with `EnsureExists`, ensures its `dev/` branch, synchronizes it and checks the `dev/` branch out; in a dry
   run, a missing branch is counted as a creation (`Dry run: 1 creation. Nothing has been changed.`). The root branch,
   that always exists, is only synchronized with its remote.
+- **`MergeFrom`** / **`PredictMergeFrom`** — what `branch merge` runs in each repository: merges a `MergeSource` that no
+  link propagates into the `dev/` branch, creating the branch if needed. The references to the World's packages are always
+  aligned on this branch (`PackageVersionMerge.CreateWorldAligner`), see [Merging a branch](#merging-a-branch).
 - **`CheckNoIssue`** — the issue check of the branch commands that change branches: only the branch and its closest
   existing parent (the one it is created from, synchronized with and closed into; the root has none) matter.
 - **`Synchronize(monitor, applyLink, versionResolver)`** — the core propagation logic: merges tracked
@@ -266,8 +269,8 @@ when it is false or when the `dev/` branch has no common ancestor with its paren
 **A missing root branch blocks the branch commands.** It is the ultimate branch issue: the `Branches` of such a
 `BranchModelInfo` only contain the `Root`. `BranchModelInfo.CheckRoot` reports it (`Missing root 'stable' branch in
 'X'. Use 'ckli issue --fix' to fix this.`) and `BranchModelPlugin.GetInfos`, through which every branch command
-reads its repositories, fails the command before anything is done when a repository lacks it. `branch list` and
-`branch close` read every repository of the World, the other commands the repositories in scope.
+reads its repositories, fails the command before anything is done when a repository lacks it. `branch list`,
+`branch close` and `branch merge` read every repository of the World, the other commands the repositories in scope.
 
 ### Commands
 
@@ -279,6 +282,7 @@ reads its repositories, fails the command before anything is done when a reposit
 | `branch discard <branchName> [--dry-run/-d]` | `DiscardBranch`. `[World]`: removes the branch from the namespace (and its recorded World References' profiles) without any Git-side integration, whatever the current folder: the Git branches of the repositories are left as-is. `--dry-run` displays what it would do. |
 | `branch switch <branch> [--create/-c] [--all]` | **Handled by [`CKli.HotZone.Plugin`](../CKli.HotZone.Plugin/README.md#how-branch-sync-and-branch-list), implemented here** (`SwitchBranch`). Checks out `branch` (or its `dev/` branch if it exists) in the current/all repos, or its closest existing branch where it doesn't exist. `--create` opens it instead, exactly like `branch open` opens an already opened branch (`HotBranch.OpenOrPredict`: created if needed, synchronized, its `dev/` branch checked out, conflicts handled the same way) but never changes the `BranchNamespace`: the branch must be in it, which is how the root is reached (`branch switch dev/stable -c`). |
 | `branch sync <branch> [--link/-l] [--all] [--dry-run/-d]` | **Handled by [`CKli.HotZone.Plugin`](../CKli.HotZone.Plugin/README.md#how-branch-sync-and-branch-list), implemented here** (`SynchronizeBranch`): the package versions that conflict are resolved the way a build of the branch updates them. When other conflicts remain, the merge is left in progress in the working folder, the versions already aligned (the `dev/` branch is checked out, `ckli status` shows `(merging, N conflicts)`): resolve the conflicts and commit the merge with any Git tool, or abort it. `--dry-run` merges nothing: it displays what the synchronization would do (from the local branches) and fails when the synchronization would fail. Runs `HotBranch.Synchronize` for `branch` in the current/all repos, optionally overriding the configured `LinkType` with `--link` (`Regular`/`CI`/`Full`). Only the branch and its closest existing parent matter (`HotBranch.CheckNoIssue`): a repository where one of them has an issue is skipped and fails the command; the others are still synchronized. The root has no parent: `--link` cannot be used with it. When `branch` (or its `dev/`) was checked out, its `dev/` branch is checked out afterwards: a merge can create it, and the auto fix of a useless `dev/` moves the checkout to the base branch. |
+| `branch merge <source> [--into] [--all] [--dry-run/-d]` | **Handled by [`CKli.HotZone.Plugin`](../CKli.HotZone.Plugin/README.md#how-branch-merge), implemented here** (`MergeBranch`). Merges once `source` into the `dev/` branch of the `--into` branch (by default, the checked out one) in the current/all repos where the source exists. Nothing is recorded: the source stays opened. See [Merging a branch](#merging-a-branch). `--dry-run` merges and creates nothing: it displays what the merge would do and fails when the merge would fail. |
 | `commit <message> [--all]` | Commits any pending changes in the current/all repos (no-op if nothing changed). |
 
 All commands accept the standard `IActivityMonitor` + `CKliEnv` prefix; repository selection
@@ -314,8 +318,42 @@ and the other branches are:
   finds it merged and completes the close. The other repositories are closed regardless.
   `--dry-run` displays what the close would do and fails when it would fail, changing nothing.
 
+- **Work shared with another opened branch is a warning.** After a `branch merge`, the closed branch may contain work of
+  another opened branch (or the reverse) that the parent doesn't have: closing integrates it too. Git doesn't tell which
+  branch the shared commits come from, so both directions are reported. The parents and the children of the closed
+  branch share its work by design: they are ignored.
+
 This is local: `HotBranch.Close` deletes the local branches only (`DeleteGitBranchMode.WithTrackedBranch`),
 nothing reaches a remote before a `ckli push`.
+
+### Merging a branch
+
+The links of the branch model propagate a parent to its children and `branch close` integrates a branch into its
+parent. `branch merge` covers what they don't: an `explo/` branch into a sibling or into a prerelease branch, the port
+of a [fix](../Fix-Workflow.md#porting-a-fix), and a branch into one of its parents without closing it.
+
+- **It is a one-shot operation.** No link is recorded: running it again merges what is new in the source.
+- **A parent cannot be merged into its child:** this is `branch sync`, and the command says so.
+- **The target never references a version of the source.** The core invariant of the
+  [HotZone Workflow](../HotZone-Workflow.md#the-core-correctness-invariant) is that a branch only depends on itself and its
+  parents. The references to the World's packages are always the ones of the target, even when Git merges them without any
+  conflict: this is why the merge is never a fast-forward (unless the contents are the same). A build of the target then
+  produces its own versions. The other packages are aligned only when they conflict, like in `branch sync`.
+- **Upstreams are merged too**, transitively and before the repositories that consume them, for the same reason as
+  [closing a branch](#closing-a-branch): the code of a downstream may need what the upstream's version carries. The
+  versions of the source are considered, and the ones of its parents that are not parents of the target. The target
+  branch is created in an upstream that doesn't have it.
+- **A repository where the target already contains the source is left alone:** the target branch is not created there.
+- **Everything is checked before the first merge.** A merge that conflicts is left in progress on the target's `dev/`
+  branch and the other repositories are merged regardless. Once it is committed, running the command again
+  completes what remains.
+- **Merging into a parent is a "soft close":** the branch stays opened. The next `branch sync` brings the merge back (with the
+  parent's references) and the next build of the branch sets its own versions again. It can be merged again, or closed.
+- **The starting versions travel.** A target that receives a [branch fake](../CKli.VersionTag.Plugin/README.md#branch-fakes)
+  inherits this starting version: it is displayed.
+
+`MergeBranch` accepts an `IMergeSourceProvider` for the sources that are not branches of the branch model: `CKli.HotZone.Plugin`
+provides the fixes.
 
 ### What `branch list` reads
 

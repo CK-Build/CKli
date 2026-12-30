@@ -1,6 +1,7 @@
 using CK.Core;
 using CKli.Core;
 using CKli.ShallowSolution.Plugin;
+using LibGit2Sharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -57,6 +58,7 @@ public sealed partial class BranchModelPlugin
             success &= hb.CheckNoIssue( monitor, $"closing '{b.Name}'" );
         }
         if( !success ) return false;
+        WarnSharedWork( monitor, b, toClose );
         var report = new BranchMergeReport( dryRun, prepareMerges: versionResolver != null );
         foreach( var hb in toClose )
         {
@@ -78,6 +80,40 @@ public sealed partial class BranchModelPlugin
             return true;
         }
         return RemoveClosedBranch( monitor, b );
+    }
+
+    // "ckli branch merge" can have merged another opened branch in the closed one (or the closed one in the other): closing
+    // integrates this work in the parent while the other branch is still opened. Git doesn't tell which branch the shared commits
+    // come from: the ones that the parent doesn't have are reported. The parents of the closed branch and its children
+    // are ignored, they share its work by design.
+    void WarnSharedWork( IActivityMonitor monitor, BranchName b, List<HotBranch> toClose )
+    {
+        var others = _namespace.Branches.Where( o => o != b && !o.HasChild( b ) && !b.HasChild( o ) ).ToList();
+        foreach( var o in others )
+        {
+            var shared = toClose.Where( hb => HasSharedWork( hb, o ) ).Select( hb => hb.Repo.DisplayPath.Path ).ToList();
+            if( shared.Count > 0 )
+            {
+                monitor.Warn( $"""
+                    Branch '{b.Name}' shares work with the opened branch '{o.Name}' that its parent doesn't have: closing '{b.Name}' also integrates this work.
+                    In '{shared.Concatenate( "', '" )}'.
+                    """ );
+            }
+        }
+
+        static bool HasSharedWork( HotBranch hb, BranchName o )
+        {
+            var other = hb.BranchModelInfo.Branches[o.Index];
+            var parent = hb.BranchModelInfo.GetClosestExistingBranch( hb.BranchName.Parent! );
+            if( !other.Exists || parent == null ) return false;
+            var git = hb.Repo.GitRepository.Repository;
+            var tip = (hb.GitDevBranch ?? hb.GitBranch!).Tip;
+            var otherTip = (other.GitDevBranch ?? other.GitBranch).Tip;
+            var parentTip = (parent.GitDevBranch ?? parent.GitBranch!).Tip;
+            var own = git.Commits.QueryBy( new CommitFilter { IncludeReachableFrom = tip, ExcludeReachableFrom = parentTip } ).Count();
+            return own > 0
+                   && own != git.Commits.QueryBy( new CommitFilter { IncludeReachableFrom = tip, ExcludeReachableFrom = new[] { parentTip, otherTip } } ).Count();
+        }
     }
 
     // The branch leaves the branch model, and the profiles of the World References that it recorded ("ckli deps update")
@@ -152,57 +188,18 @@ public sealed partial class BranchModelPlugin
                                             BranchName b,
                                             out bool success )
     {
-        var reader = new SolutionReader( _shallowSolution );
-        // The producers of the World where the branch exists, read from the branch: only these can be closed.
-        var producers = new Dictionary<string, int>( System.StringComparer.OrdinalIgnoreCase );
-        var solutions = new ShallowSolution.Plugin.GitSolution?[all.Count];
-        for( int i = 0; i < all.Count; i++ )
-        {
-            var hb = infos[i].Branches[b.Index];
-            if( !hb.Exists ) continue;
-            var sol = reader.Read( monitor, all[i], hb.GitDevBranch ?? hb.GitBranch );
-            if( sol != null )
-            {
-                solutions[i] = sol;
-                RegisterProducer( producers, i, sol );
-            }
-        }
-        var toClose = new List<HotBranch>();
-        var closing = new bool[all.Count];
-        var toProcess = new Queue<int>();
-        foreach( var repo in scope )
-        {
-            int i = repo.Index;
-            Throw.DebugAssert( all[i] == repo );
-            if( infos[i].Branches[b.Index].Exists )
-            {
-                closing[i] = true;
-                toProcess.Enqueue( i );
-            }
-        }
-        if( toProcess.Count == 0 )
+        var upstreams = new BranchUpstreams( monitor, _shallowSolution, infos, [b] );
+        var concerned = scope.Where( r => infos[r.Index].Branches[b.Index].Exists ).Select( r => r.Index ).ToList();
+        if( concerned.Count == 0 )
         {
             monitor.Info( ScreenType.ScreenTag, $"Branch '{b.Name}' doesn't exist in the {Repositories( scope.Count )} here." );
         }
-        while( toProcess.TryDequeue( out var i ) )
-        {
-            toClose.Add( infos[i].Branches[b.Index] );
-            var sol = solutions[i];
-            if( sol == null ) continue;
-            foreach( var c in sol.Consumed )
-            {
-                if( b.Match( c.Version )
-                    && producers.TryGetValue( c.PackageId, out var u )
-                    && !closing[u] )
-                {
-                    closing[u] = true;
-                    toProcess.Enqueue( u );
-                    monitor.Info( ScreenType.ScreenTag,
-                                  $"Also closing '{b.Name}' in '{all[u].DisplayPath}': its '{b.Name}' versions are consumed by '{all[i].DisplayPath}'." );
-                }
-            }
-        }
-        success = reader.Success;
-        return toClose;
+        var toClose = CollectWithUpstreams( all.Count,
+                                            concerned,
+                                            upstreams.GetUpstreams,
+                                            ( u, i ) => monitor.Info( ScreenType.ScreenTag,
+                                                                      $"Also closing '{b.Name}' in '{all[u].DisplayPath}': its '{b.Name}' versions are consumed by '{all[i].DisplayPath}'." ) );
+        success = upstreams.Success;
+        return toClose.Select( i => infos[i].Branches[b.Index] ).ToList();
     }
 }
