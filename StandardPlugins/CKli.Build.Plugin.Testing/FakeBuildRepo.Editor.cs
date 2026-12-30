@@ -72,7 +72,9 @@ public sealed partial class FakeBuildRepo
             {
                 Throw.ArgumentException( nameof( branchName ), $"Branch '{branchName}' doesn't exist in {_git}." );
             }
-            var files = INormalizedFileProvider.GetFiles( b.Tip, useWorkingFolder: true, _repo.World.Stack.TestEnv.FileProviderCache );
+            // No cache here: a cached folder belongs to the repository of the editor that has read it, and this one
+            // is disposed with its editor.
+            var files = INormalizedFileProvider.GetFiles( b.Tip, useWorkingFolder: true );
             var result = ImmutableArray.CreateBuilder<FakeBuildProject>();
             Collect( default );
             return result.DrainToImmutable();
